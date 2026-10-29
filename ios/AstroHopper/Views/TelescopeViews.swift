@@ -4,6 +4,8 @@ import SwiftUI
 struct TelescopeSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @State private var testingAxis: Int?
+    @State private var testResult: MotorTestResult?
 
     var body: some View {
         @Bindable var scope = model.telescope
@@ -96,6 +98,22 @@ struct TelescopeSettingsView: View {
                     .themedRow(theme)
                 }
 
+                if scope.mountType == .altAz {
+                    Section {
+                        motorRow(axis: 2, title: "Altitude")
+                        motorRow(axis: 1, title: "Azimuth")
+                    } header: {
+                        Text("Motor Directions")
+                    } footer: {
+                        Text("""
+                        Test moves the telescope about 2° and back, then asks which way it went; the \
+                        phone's own reading is shown as a guide. Reverse an axis that moves the wrong \
+                        way. Check this once, before the first GoTo, with the phone on the tube.
+                        """)
+                    }
+                    .themedRow(theme)
+                }
+
                 Section {
                     LabeledContent("Mount Alignment", value: alignmentText)
                 } header: {
@@ -129,6 +147,61 @@ struct TelescopeSettingsView: View {
         }
         .themedForm(theme)
         .themedTitle("Telescope", theme)
+        .confirmationDialog(testResult?.question ?? "", isPresented: Binding(
+            get: { testResult != nil }, set: { if !$0 { testResult = nil } }
+        ), titleVisibility: .visible, presenting: testResult) { result in
+            Button(result.expected) { testResult = nil }
+            Button("\(result.opposite): Reverse It", role: .destructive) {
+                if result.axis == 1 { model.telescope.reverseAxis1.toggle() } else { model.telescope.reverseAxis2.toggle() }
+                testResult = nil
+            }
+            Button("Not Sure", role: .cancel) { testResult = nil }
+        } message: { result in
+            Text(result.message)
+        }
+    }
+
+    private func motorRow(axis: Int, title: String) -> some View {
+        let scope = model.telescope
+        let reversed = axis == 1 ? scope.reverseAxis1 : scope.reverseAxis2
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(reversed ? "Reversed" : "Standard").font(.caption).foregroundStyle(theme.secondary)
+            }
+            Spacer()
+            if testingAxis == axis {
+                ProgressView()
+            } else {
+                Button("Test") { runTest(axis) }
+                    .buttonStyle(.bordered)
+                    .disabled(!scope.isConnected || testingAxis != nil || scope.activity == .slewing)
+            }
+        }
+    }
+
+    /// Moves one axis forward and back, watching the phone to see which way
+    /// the tube went.
+    private func runTest(_ axis: Int) {
+        let scope = model.telescope
+        testingAxis = axis
+        Task {
+            defer { testingAxis = nil }
+            let before = model.phoneMountAngles()
+            do {
+                try await scope.nudge(axis: axis, sign: 1)
+            } catch {
+                scope.reportError(error)
+                return
+            }
+            let after = model.phoneMountAngles()
+            try? await scope.nudge(axis: axis, sign: -1)
+            var measured: Double?
+            if let before, let after {
+                measured = axis == 1 ? MountModel.wrap180(after.axis1 - before.axis1) : after.axis2 - before.axis2
+            }
+            testResult = MotorTestResult(axis: axis, measured: measured)
+        }
     }
 
     private var statusText: String {
@@ -147,6 +220,29 @@ struct TelescopeSettingsView: View {
             return stars + " ±" + e.formatted(.number.precision(.fractionLength(e < 1 ? 2 : 1))) + "°"
         }
         return stars
+    }
+}
+
+/// What the motor direction test found, and the question for the user.
+struct MotorTestResult {
+    var axis: Int
+    /// The phone's measured motion in degrees, positive in the expected
+    /// direction; nil without motion sensors.
+    var measured: Double?
+
+    var question: String { axis == 2 ? "Did the telescope move up first?" : "Did the telescope turn right first?" }
+    var expected: String { axis == 2 ? "It Moved Up" : "It Turned Right" }
+    var opposite: String { axis == 2 ? "It Moved Down" : "It Turned Left" }
+
+    var message: String {
+        let way = axis == 2 ? ("up", "down") : ("right (clockwise, seen from above)", "left")
+        guard let m = measured, abs(m) > 0.5 else {
+            return "It should have moved \(way.0), then back. The phone couldn't tell, so watch the telescope and test again if you aren't sure."
+        }
+        let amount = abs(m).formatted(.number.precision(.fractionLength(1)))
+        return m > 0
+            ? "The phone measured \(amount)° \(way.0), as expected."
+            : "The phone measured \(amount)° \(way.1): this axis is probably reversed."
     }
 }
 

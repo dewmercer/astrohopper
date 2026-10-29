@@ -70,7 +70,33 @@ struct MountModel {
         let t = normalize(frame * enu)
         // ignoring the corrections, the direction is (sin a cos h, cos a cos h, sin h)
         let u = pointing.world.transposed * t
-        var p = [signs.axis1 * atan2(u.x, u.y) * rad2deg, signs.axis2 * asin(max(-1, min(1, u.z))) * rad2deg]
+        return refine([signs.axis1 * atan2(u.x, u.y) * rad2deg, signs.axis2 * asin(max(-1, min(1, u.z))) * rad2deg], t)
+    }
+
+    /// Like `axes(for:)`, but for an equatorial mount, of the two ways to
+    /// point at a direction (with the tube on either side of the pier), the
+    /// one nearest the current axes, so the mount never flips by itself.
+    func axes(for enu: Vec3, near current: (axis1: Double, axis2: Double)) -> (axis1: Double, axis2: Double) {
+        let a = axes(for: enu)
+        guard type == .equatorial else { return a }
+        let b = refine([a.axis1 + 180, 180 - a.axis2], normalize(frame * enu))
+        func distance(_ x: (axis1: Double, axis2: Double)) -> Double {
+            abs(Self.wrap180(x.axis1 - current.axis1)) + abs(Self.wrap180(x.axis2 - current.axis2))
+        }
+        return distance(b) < distance(a) ? b : a
+    }
+
+    /// Hour angle in degrees of an east-north-up direction: 0 on the
+    /// meridian, positive to the west.
+    static func hourAngle(_ enu: Vec3, latitude: Double) -> Double {
+        let f = latitude * deg2rad
+        return atan2(-enu.x, enu.z * cos(f) - enu.y * sin(f)) * rad2deg
+    }
+
+    /// Gauss-Newton from a starting guess to the axis angles that point at
+    /// `t`, a direction in the mount frame.
+    private func refine(_ start: [Double], _ t: Vec3) -> (axis1: Double, axis2: Double) {
+        var p = start
         func residual(_ q: [Double]) -> Vec3 { pointing.direction(deviceToENU: attitude(q[0], q[1])) - t }
         for _ in 0..<12 {
             let r = residual(p)

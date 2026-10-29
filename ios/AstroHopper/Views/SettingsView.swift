@@ -17,6 +17,8 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Night Mode", isOn: $model.nightMode)
+                        .disabled(model.nightVisionLock)
+                    Toggle("Night Vision Lock", isOn: $model.nightVisionLock)
                     Toggle("Star Names", isOn: $model.showStarNames)
                     Toggle("Pinch to Zoom", isOn: $model.pinchZoom)
                     ValueStepper(title: "Label Size", value: model.fontBoost == 0 ? "Standard" : "+\(model.fontBoost)",
@@ -25,7 +27,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Display")
                 } footer: {
-                    Text("Night mode shows everything in red to protect your dark adaptation.")
+                    Text("Night mode shows everything in red to protect your dark adaptation. Night vision lock also turns the screen to minimum brightness and keeps night mode on until you turn the lock off; the moon button on the map does the same.")
                 }
                 .themedRow(theme)
 
@@ -110,8 +112,15 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("User Objects", value: "\(model.catalog.count - model.catalog.userObjectsStart)")
                     }
+                    NavigationLink {
+                        ObservingLogView()
+                    } label: {
+                        LabeledContent("Observing Log", value: "\(model.log.entries.count)")
+                    }
                 } header: {
                     Text("Lists")
+                } footer: {
+                    Text("The observing log stays on this phone unless you share it.")
                 }
                 .themedRow(theme)
 

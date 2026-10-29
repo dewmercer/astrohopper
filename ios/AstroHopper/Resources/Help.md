@@ -25,6 +25,18 @@ After the first star, the card at the bottom suggests the next one: a bright sta
 
 When alignment is complete, the status shows how well the stars agree, for example "Aligned on 2 stars ±0.3°". A large value means one of the stars wasn't centered, so align again. Tap **Done** at any point to stop with the stars aligned so far.
 
+### Keeping the Alignment Accurate
+
+The target card warns when the alignment may be off:
+
+- **Far from the alignment stars.** A one-star alignment is most accurate near its star; the card says so when the target is more than 45° away (90° with two or three stars). Tap **Align on …** to align again on a bright star near the target: it's highlighted on the map, with arrows to it.
+- **The phone was bumped.** A hard knock may have shifted the phone on the tube. Check that a star is where the map shows it, or align again.
+- **The phone and the mount disagree.** With an aligned GoTo mount, AstroHopper compares where the phone and the mount say the telescope points. If they differ by more than 1.5° for a few seconds, the phone has probably moved on the tube.
+
+Tap **Dismiss** to hide a warning.
+
+AstroHopper corrects for atmospheric refraction, which makes objects near the horizon appear up to half a degree higher than their true position, so alignment and GoTo stay accurate low in the sky.
+
 ### Finder and Eyepiece Circles
 
 In Settings › Field of View Circles, turn on a circle for your finder (its field of view in degrees) or your eyepiece (from the telescope and eyepiece focal lengths and the eyepiece's apparent field). The circles are drawn around the center of the map. When the target enters one, the phone taps — lightly for the finder, firmly for the eyepiece — and the card shows "In Finder" or "In Eyepiece".
@@ -40,14 +52,17 @@ If your Celestron mount has a SkyPortal WiFi module, AstroHopper can slew it to 
 
 1. **Choose the mount type**: Alt-Azimuth (NexStar SE, SLT, Evolution, CPC and similar) or Equatorial (AVX, CGEM, CGX, or a fork on a wedge).
 2. **Connect.** In Direct mode, set the module's switch to Direct Connect and join its CELESTRON WiFi network in the iPhone's Settings. In WiFi Network mode, the module is on your home network: enter its address or tap **Find on Network**. Then tap **Connect**. The status under the alignment status shows the telescope's state.
-3. **Align.** Align as usual. Each star you confirm with **Aligned** also aligns the mount. Center each star with the arrows on the alignment card (hold an arrow to move; the tortoise and hare change the speed) or with the hand controller. Don't push the tube by hand or loosen the clutches: the mount would lose track of where it points. With an equatorial mount, use 2 or 3 stars, so the app can learn which way each axis turns. Between stars, **Slew There** moves the telescope to the suggested star.
-4. **GoTo.** Select an object and tap **GoTo** on its card. The telescope slews and makes a final precise approach. **Stop** halts a slew. **Track** on the card turns tracking on or off: when it's on, the telescope keeps following the object after it arrives; turning it off leaves the telescope where it is. **Adjust** shows the arrows to re-center the object; while tracking, the correction is kept.
+3. **Check the motor directions** (alt-azimuth mounts, once). Under Settings › Telescope › Motor Directions, tap **Test** for each axis. The telescope moves about 2° and back, and the app asks which way it went, showing what the phone measured. If an axis moved the wrong way, choose **Reverse It**.
+4. **Align.** Align as usual. Each star you confirm with **Aligned** also aligns the mount. Center each star with the arrows on the alignment card (hold an arrow to move; the tortoise and hare change the speed) or with the hand controller. Don't push the tube by hand or loosen the clutches: the mount would lose track of where it points. With an equatorial mount, use 2 or 3 stars, so the app can learn which way each axis turns. Between stars, **Slew There** moves the telescope to the suggested star.
+5. **GoTo.** Select an object and tap **GoTo** on its card. The telescope slews and makes a final precise approach. **Stop** halts a slew. **Track** on the card turns tracking on or off: when it's on, the telescope keeps following the object after it arrives; turning it off leaves the telescope where it is. **Adjust** shows the arrows to re-center the object; while tracking, the correction is kept.
 
 A square marked "Scope" on the map shows where the telescope points.
 
 **Altitude limits.** Settings › Altitude Limits sets the highest and lowest altitude you can observe, with or without telescope control: for example, a tube that hits its mount near the zenith, or trees along the horizon. Dashed circles on the map show the limits. Objects outside them can't be selected as targets or alignment stars; tapping one selects nothing, and search shows them greyed out. A connected telescope never points outside the limits: goto refuses such objects and any slew whose path would cross the maximum, tracking stops if the object leaves the limits, and the slew pad stops the telescope before the maximum. You can always move back down. Before the mount is aligned, the slew pad uses the phone's altitude, so keep the phone on the tube.
 
-AstroHopper only talks to the WiFi module; nothing is sent to the internet. Keep the app open while tracking, since the app drives the motors.
+**Equatorial mounts and the meridian.** AstroHopper never flips an equatorial mount from one side of the pier to the other. It refuses a GoTo to an object across the meridian, and stops tracking when the object gets more than 5° past it. Slew there with the hand controller instead, which performs the flip; AstroHopper keeps working afterwards.
+
+AstroHopper only talks to the WiFi module; nothing is sent to the internet. Keep the app open while the telescope moves: when you leave AstroHopper or lock the phone, it stops the telescope, since its safety checks can't run in the background.
 
 ## Troubleshooting
 
@@ -82,14 +97,25 @@ The toolbar at the bottom has:
 - **Compass** or **Manual**: switch between compass mode and manual mode, where you drag the map to set the azimuth. **No Compass** means the phone has none.
 - **Settings**.
 
-When an object is selected, a card shows its name, type, magnitude, size and other names, and how far to move the telescope. With a watch list selected, `‹` and `›` on the card step through the list. Tap `✕` to clear the target.
+When an object is selected, a card shows its name, type, magnitude, size and other names, and how far to move the telescope. Below that, it shows when the object sets (or crosses your altitude limits) and when it is highest. With a watch list selected, `‹` and `›` on the card step through the list, which also shows how many of its objects you've observed. Tap `✕` to clear the target.
+
+The moon button above the zoom control turns on the **night vision lock**: night mode, with the screen at minimum brightness, until you turn the lock off. Your normal brightness comes back when you leave the app.
+
+### Up Now
+
+Open **Search** without typing to see what's up now: deep-sky objects, planets or stars inside your altitude limits (or above the horizon), with how high each is and until when it stays in range. Sort them by brightness, by how soon they leave, or by altitude. Deep-sky objects and stars go down to the faintest magnitudes set for the map.
+
+### Observing Log
+
+Tap **Observed** on the target card to log an object, with the time, the eyepiece (from your field of view settings) and a note. Logged objects show a seal on the card and in search. Settings › Observing Log lists everything, newest first: tap an entry to edit it, swipe to delete, or share the log as text. The log stays on the phone unless you share it.
 
 ## Settings
 
-- **Display**: Night mode (red only, to protect your dark adaptation), star names, pinch to zoom, and map label size.
+- **Display**: Night mode (red only, to protect your dark adaptation), night vision lock, star names, pinch to zoom, and map label size.
 - **Faintest Magnitude**: the faintest stars and deep-sky objects to show. Only stars shown on the map can be used for alignment.
 - **Show on Map**: object types to show.
-- **Lists**: edit watch lists and your own objects.
+- **Altitude Limits**: the highest and lowest altitudes you can observe.
+- **Lists**: edit watch lists and your own objects, and see your observing log.
 - **Alignment**: the number of alignment stars, and whether to allow aligning on deep-sky objects (use that with care, since it is hard to pinpoint the center of a large object such as an open cluster). You can also reset the alignment and target here.
 - **Field of View Circles**: finder and eyepiece circles.
 - **Wikipedia Button**: never, in day mode only, or always.

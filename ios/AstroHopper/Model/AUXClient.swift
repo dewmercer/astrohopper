@@ -8,6 +8,8 @@ enum TelescopeError: LocalizedError, Equatable {
     case belowHorizon
     case aboveLimit
     case pathAboveLimit
+    case nearLimit
+    case meridianFlip
     case notAligned
 
     var errorDescription: String? {
@@ -18,6 +20,8 @@ enum TelescopeError: LocalizedError, Equatable {
         case .belowHorizon: "That object is below the telescope's altitude limit."
         case .aboveLimit: "That object is above the telescope's maximum altitude."
         case .pathAboveLimit: "The slew would pass above the telescope's maximum altitude."
+        case .nearLimit: "Point the telescope at least 4° inside the altitude limits first."
+        case .meridianFlip: "That object is across the meridian, and the mount would need a meridian flip. Slew to it with the hand controller, then use AstroHopper again."
         case .notAligned: "Align the telescope first."
         }
     }

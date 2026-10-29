@@ -54,6 +54,29 @@ final class TelescopeController {
     var altitudeLimit: Double? { maxAltitude }
     /// Manual slew speed, 1 (slowest) to 9.
     var slewRate: Int { didSet { defaults.set(slewRate, forKey: "scope_slew_rate") } }
+    /// Motors that turn the opposite way from the usual Celestron
+    /// convention (azimuth clockwise from above, altitude upward). Every
+    /// position and command for a reversed axis is negated, so the rest of
+    /// the app never sees the difference. Changing either loses the alignment.
+    var reverseAxis1: Bool {
+        didSet {
+            defaults.set(reverseAxis1, forKey: "scope_reverse1")
+            if reverseAxis1 != oldValue { resetAlignment() }
+        }
+    }
+    var reverseAxis2: Bool {
+        didSet {
+            defaults.set(reverseAxis2, forKey: "scope_reverse2")
+            if reverseAxis2 != oldValue { resetAlignment() }
+        }
+    }
+
+    /// +1, or -1 for a reversed axis.
+    private func direction(_ axis: Int) -> Double { (axis == 1 ? reverseAxis1 : reverseAxis2) ? -1 : 1 }
+
+    /// How far past the meridian (degrees of hour angle) an equatorial
+    /// mount may follow an object before it needs a meridian flip.
+    nonisolated static let meridianTolerance = 5.0
 
     var host: String { connectionMode == .direct ? AUX.defaultHost : networkHost }
     /// Always the module's port 2000, except in tests.
@@ -90,6 +113,9 @@ final class TelescopeController {
     @ObservationIgnored private var trackOffset = (axis1: 0.0, axis2: 0.0)
     @ObservationIgnored private var trackTarget: (@MainActor (Date) -> Vec3)?
     @ObservationIgnored private var limitGuard: Task<Void, Never>?
+    /// For an equatorial mount, which side of the meridian the telescope is
+    /// set up to point at: +1 west, -1 east, nil when not yet known.
+    @ObservationIgnored private(set) var pointingSide: Double?
     /// The telescope's altitude before the mount is aligned; the app supplies
     /// the phone's, since the phone rides on the tube.
     @ObservationIgnored var fallbackAltitude: (@MainActor () -> Double?)?
@@ -108,6 +134,8 @@ final class TelescopeController {
         networkHost = d.string(forKey: "scope_host") ?? ""
         trackAfterGoto = d.object(forKey: "scope_track") as? Bool ?? true
         slewRate = d.object(forKey: "scope_slew_rate") as? Int ?? 5
+        reverseAxis1 = d.bool(forKey: "scope_reverse1")
+        reverseAxis2 = d.bool(forKey: "scope_reverse2")
     }
 
     // MARK: Connection
@@ -177,7 +205,8 @@ final class TelescopeController {
     func readAxes() async throws -> (axis1: Double, axis2: Double) {
         let a1 = try await client.send(AUX.Packet(.getPosition, to: .azimuth)).value
         let a2 = try await client.send(AUX.Packet(.getPosition, to: .altitude)).value
-        let result = (MountModel.degrees(steps: a1), MountModel.degrees(steps: a2))
+        let result = (MountModel.wrap180(direction(1) * MountModel.degrees(steps: a1)),
+                      MountModel.wrap180(direction(2) * MountModel.degrees(steps: a2)))
         axes = result
         return result
     }
@@ -187,7 +216,8 @@ final class TelescopeController {
     private func goto(_ a1: Double, _ a2: Double, fast: Bool) async throws {
         let command: AUX.Command = fast ? .gotoFast : .gotoSlow
         for (axis, angle) in [(1, a1), (2, a2)] {
-            _ = try await client.send(AUX.Packet(command, to: device(axis), data: AUX.encode(MountModel.steps(degrees: angle))))
+            let steps = MountModel.steps(degrees: direction(axis) * angle)
+            _ = try await client.send(AUX.Packet(command, to: device(axis), data: AUX.encode(steps)))
         }
     }
 
@@ -201,13 +231,15 @@ final class TelescopeController {
 
     /// Tracking rate for one axis in raw degrees per second; the AUX unit is
     /// 1/1024 arcsecond per second.
-    private func setRate(_ axis: Int, _ degreesPerSecond: Double) async throws {
+    private func setRate(_ axis: Int, _ rawDegreesPerSecond: Double) async throws {
+        let degreesPerSecond = direction(axis) * rawDegreesPerSecond
         let value = UInt32(min(abs(degreesPerSecond) * 3600 * 1024, Double(0xFF_FFFF)).rounded())
         let command: AUX.Command = degreesPerSecond < 0 ? .setNegGuideRate : .setPosGuideRate
         _ = try await client.send(AUX.Packet(command, to: device(axis), data: AUX.encode(value)))
     }
 
-    private func move(_ axis: Int, _ rate: Int) async throws {
+    private func move(_ axis: Int, _ rawRate: Int) async throws {
+        let rate = Int(direction(axis)) * rawRate
         let command: AUX.Command = rate < 0 ? .moveNeg : .movePos
         _ = try await client.send(AUX.Packet(command, to: device(axis), data: [UInt8(min(abs(rate), 9))]))
     }
@@ -223,10 +255,32 @@ final class TelescopeController {
 
     func clearError() { lastError = nil }
 
+    func reportError(_ error: Error) { lastError = error.localizedDescription }
+
     func resetAlignment() {
         samples = []
         model = nil
         alignmentError = nil
+        pointingSide = nil
+    }
+
+    /// The latitude the mount model was fitted for.
+    private var latitude: Double { model?.latitude ?? 0 }
+
+    private func hourAngle(_ enu: Vec3) -> Double { MountModel.hourAngle(enu, latitude: latitude) }
+
+    /// Notes which side of the meridian the telescope points at, once it is
+    /// clearly on one side.
+    private func notePointingSide(_ enu: Vec3) {
+        let ha = hourAngle(enu)
+        if abs(ha) > Self.meridianTolerance && abs(ha) < 180 - Self.meridianTolerance { pointingSide = ha > 0 ? 1 : -1 }
+    }
+
+    /// Whether an equatorial mount pointing at `side` of the meridian would
+    /// need a meridian flip to reach an object at hour angle `targetHA`.
+    nonisolated static func needsMeridianFlip(side: Double?, targetHA: Double) -> Bool {
+        guard let side else { return false }
+        return side > 0 ? targetHA < -meridianTolerance : targetHA > meridianTolerance
     }
 
     /// Records the mount's position for an alignment star the user just
@@ -240,6 +294,7 @@ final class TelescopeController {
                 let a = try await readAxes()
                 samples.append(MountSample(index: index, axis1: a.axis1, axis2: a.axis2, star: star))
                 model = MountModel.fit(mountType, latitude: latitude, samples: samples)
+                if mountType == .equatorial { notePointingSide(star) }
                 alignmentError = samples.count >= 2 ? model?.rmsError(samples) : nil
             } catch {
                 lastError = "Couldn't read the telescope's position: \(error.localizedDescription)"
@@ -262,6 +317,13 @@ final class TelescopeController {
             lastError = TelescopeError.aboveLimit.localizedDescription
             return
         }
+        if model.type == .equatorial {
+            if pointingSide == nil, let p = pointingENU { notePointingSide(p) }
+            if Self.needsMeridianFlip(side: pointingSide, targetHA: hourAngle(target(Date()))) {
+                lastError = TelescopeError.meridianFlip.localizedDescription
+                return
+            }
+        }
         motionTask?.cancel()
         lastError = nil
         targetName = name
@@ -274,10 +336,10 @@ final class TelescopeController {
                 for fast in [true, false] {
                     let enu = target(Date())
                     guard altitude(enu) >= minAltitude else { throw TelescopeError.belowHorizon }
-                    let a = model.axes(for: enu)
+                    let start = try await readAxes()
+                    let a = model.axes(for: enu, near: start)
                     if let limit = altitudeLimit {
                         guard altitude(enu) <= limit else { throw TelescopeError.aboveLimit }
-                        let start = try await readAxes()
                         if Self.pathExceeds(limit, model: model, from: start, to: a) {
                             throw TelescopeError.pathAboveLimit
                         }
@@ -285,6 +347,7 @@ final class TelescopeController {
                     try await goto(a.axis1, a.axis2, fast: fast)
                     try await waitForSlew()
                 }
+                if model.type == .equatorial { notePointingSide(target(Date())) }
                 if trackAfterGoto {
                     activity = .tracking
                     try await track()
@@ -338,8 +401,14 @@ final class TelescopeController {
                 lastError = "Tracking stopped: \(targetName ?? "the target") rose above the \(Int(limit))° maximum altitude."
                 return
             }
-            let here = model.axes(for: enu)
-            let ahead = model.axes(for: target(now.addingTimeInterval(10)))
+            if model.type == .equatorial, Self.needsMeridianFlip(side: pointingSide, targetHA: hourAngle(enu)) {
+                await halt()
+                activity = .idle
+                lastError = "Tracking stopped: \(targetName ?? "the target") crossed the meridian. The mount needs a meridian flip; slew to it with the hand controller."
+                return
+            }
+            let here = model.axes(for: enu, near: current)
+            let ahead = model.axes(for: target(now.addingTimeInterval(10)), near: here)
             let rates = Self.trackingRates(here: here, ahead: ahead, current: current, offset: trackOffset)
             try await setRate(1, rates.axis1)
             try await setRate(2, rates.axis2)
@@ -414,6 +483,49 @@ final class TelescopeController {
         default:
             break
         }
+    }
+
+    /// The app is leaving the screen: its safety checks (limits, meridian)
+    /// can't run in the background, so the mount stops.
+    func stopForBackground() async {
+        guard isConnected, activity != .idle else { return }
+        let was = activity
+        motionTask?.cancel()
+        motionTask = nil
+        limitGuard?.cancel()
+        activity = .idle
+        trackTarget = nil
+        targetName = nil
+        await halt()
+        lastError = was == .tracking
+            ? "Tracking stopped because AstroHopper left the screen."
+            : "The telescope was stopped because AstroHopper left the screen."
+    }
+
+    /// For checking motor directions: runs one axis in its positive
+    /// direction (or negative, with `sign` -1) at about 1° a second for two
+    /// seconds, then stops.
+    func nudge(axis: Int, sign: Int) async throws {
+        guard isConnected else { throw TelescopeError.notConnected }
+        motionTask?.cancel()
+        motionTask = nil
+        limitGuard?.cancel()
+        await halt()
+        activity = .moving
+        defer { if activity == .moving { activity = .idle } }
+        if axis == 2, let alt = currentAltitude {
+            // the direction isn't known yet, so stay clear of both limits
+            if let limit = altitudeLimit, alt > limit - 4 { throw TelescopeError.nearLimit }
+            if alt < minAltitude + 4 && minAltitude > 0 { throw TelescopeError.nearLimit }
+        }
+        let rate = 7
+        guardLimit(axis: axis, rate: rate)
+        try await move(axis, sign * rate)
+        try? await Task.sleep(for: .seconds(2))
+        try await move(axis, 0)
+        limitGuard?.cancel()
+        try? await Task.sleep(for: .milliseconds(600))
+        _ = try? await readAxes()
     }
 
     func stop() {
@@ -496,7 +608,7 @@ final class TelescopeController {
             }
             // keep the user's correction while tracking
             if let current = try? await readAxes() {
-                let here = model.axes(for: target(Date()))
+                let here = model.axes(for: target(Date()), near: current)
                 trackOffset = (MountModel.wrap180(current.axis1 - here.axis1), MountModel.wrap180(current.axis2 - here.axis2))
             }
             activity = .tracking

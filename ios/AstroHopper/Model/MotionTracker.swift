@@ -20,6 +20,9 @@ final class MotionTracker {
     private(set) var isAvailable = false
     private(set) var hasCompass = false
     private(set) var hasSample = false
+    /// Counts hard knocks to the phone (more than 0.8 g), at most one a second.
+    private(set) var joltCount = 0
+    @ObservationIgnored private var lastJolt: TimeInterval = 0
 
     /// One sensor reading. The last two seconds are kept so that pressing a
     /// button can use the attitude from just before the finger touched the
@@ -121,6 +124,11 @@ final class MotionTracker {
         update(attitude: attitude, rotationRate: Vec3(w.x, w.y, w.z), dt: dt)
         // CMDeviceMotion timestamps count from boot, like systemUptime
         record(at: motion.timestamp)
+        let a = motion.userAcceleration
+        if (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot() > 0.8 && motion.timestamp - lastJolt > 1 {
+            lastJolt = motion.timestamp
+            joltCount += 1
+        }
     }
 
     private func update(attitude: Mat3, rotationRate w: Vec3, dt: Double) {

@@ -34,12 +34,14 @@ struct SkyRenderer {
         let camera = Mat3(r0: -cam.left, r1: cam.top, r2: cam.fwd)
         // objects outside the altitude limits stay tappable, so that tapping
         // one selects nothing rather than a neighbor (see AppModel.tap)
-        let toCamera = camera * model.equatorialToENU(date)
+        let toENU = model.equatorialToENU(date)
+        // where objects appear, with refraction
+        let place: (Vec3) -> Vec3 = { camera * Refraction.apparent(toENU * $0) }
         let proj = Projection(fovDegrees: model.fov, width: w, height: h)
         let catalog = model.catalog
         let waitingForAlign = model.waitingForAlign
         let targetIndex = model.targetIndex, alignIndex = model.alignIndex
-        let suggestion = model.isAligningNextStar ? model.suggestedAlignIndex : nil
+        let suggestion = model.alignSuggestion
         let starMag = Double(model.starMag), dsoMag = Double(model.dsoMag)
         let shown = model.shown
         var targets: [(x: Double, y: Double, index: Int)] = []
@@ -53,28 +55,28 @@ struct SkyRenderer {
                 continue
             }
             let highlight = (i == targetIndex || i == alignIndex || i == suggestion) ? 0 : 1
-            if let pos = plot(obj, toCamera: toCamera, proj: proj, highlight: highlight, ctx: &ctx),
+            if let pos = plot(obj, place: place, proj: proj, highlight: highlight, ctx: &ctx),
                t != .constellation, !waitingForAlign || model.validAlignType(t) {
                 targets.append((pos.x, pos.y, i))
             }
             i += 1
         }
         if let a = alignIndex, a != targetIndex {
-            _ = plot(catalog[a], toCamera: toCamera, proj: proj, highlight: 2, ctx: &ctx)
+            _ = plot(catalog[a], place: place, proj: proj, highlight: 2, ctx: &ctx)
         }
         if let ti = targetIndex {
             let star = catalog[ti]
-            if suggestion == nil { plotBearing(toCamera * star.eq, proj: proj, ctx: &ctx) }
+            if suggestion == nil { plotBearing(place(star.eq), proj: proj, ctx: &ctx) }
             // a target fainter than the limit (found by search) is still selectable
-            if let pos = plot(star, toCamera: toCamera, proj: proj, highlight: 3, ctx: &ctx),
+            if let pos = plot(star, place: place, proj: proj, highlight: 3, ctx: &ctx),
                model.validAlignType(star.type), !targets.contains(where: { $0.index == ti }) {
                 targets.append((pos.x, pos.y, ti))
             }
         }
         if let si = suggestion {
             let star = catalog[si]
-            plotBearing(toCamera * star.eq, proj: proj, ctx: &ctx)
-            if let pos = plot(star, toCamera: toCamera, proj: proj, highlight: 2, ctx: &ctx),
+            plotBearing(place(star.eq), proj: proj, ctx: &ctx)
+            if let pos = plot(star, place: place, proj: proj, highlight: 2, ctx: &ctx),
                !targets.contains(where: { $0.index == si }) {
                 targets.append((pos.x, pos.y, si))
             }
@@ -92,15 +94,15 @@ struct SkyRenderer {
         if let scope = model.telescope.pointingENU {
             plotTelescope(camera * scope, proj: proj, ctx: &ctx)
         }
-        plotLines(toCamera: toCamera, proj: proj, ctx: &ctx)
+        plotLines(place: place, proj: proj, ctx: &ctx)
         model.hitTargets.items = targets
     }
 
     /// Port of `plotStar()`. highlight: 0 = position only (drawn later),
     /// 1 = normal, 2 = alignment star, 3 = target.
-    private func plot(_ star: SkyObject, toCamera: Mat3, proj: Projection, highlight: Int,
+    private func plot(_ star: SkyObject, place: (Vec3) -> Vec3, proj: Projection, highlight: Int,
                       ctx: inout GraphicsContext) -> CGPoint? {
-        guard let p = proj.project(toCamera * star.eq) else { return nil }
+        guard let p = proj.project(place(star.eq)) else { return nil }
         let x = p.x * size.width, y = p.y * size.height
         let result = CGPoint(x: x, y: y)
         if highlight == 0 { return result }
@@ -191,12 +193,12 @@ struct SkyRenderer {
         return result
     }
 
-    private func plotLines(toCamera: Mat3, proj: Projection, ctx: inout GraphicsContext) {
+    private func plotLines(place: (Vec3) -> Vec3, proj: Projection, ctx: inout GraphicsContext) {
         guard model.shown[.constellation] == true else { return }
         var path = Path()
         for line in model.catalog.lines {
-            guard let p1 = proj.project(toCamera * line.eq0, inFOV: false),
-                  let p2 = proj.project(toCamera * line.eq1, inFOV: false) else { continue }
+            guard let p1 = proj.project(place(line.eq0), inFOV: false),
+                  let p2 = proj.project(place(line.eq1), inFOV: false) else { continue }
             path.move(to: CGPoint(x: p1.x * size.width, y: p1.y * size.height))
             path.addLine(to: CGPoint(x: p2.x * size.width, y: p2.y * size.height))
         }

@@ -7,6 +7,8 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var searching = true
+    @AppStorage("up_now_kind") private var upNowKind = AppModel.UpNowKind.deepSky
+    @AppStorage("up_now_order") private var upNowOrder = AppModel.UpNowOrder.brightest
 
     private var results: [Int] { model.search(query) }
 
@@ -14,15 +16,12 @@ struct SearchView: View {
         NavigationStack {
             List {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Section("Planets") {
-                        ForEach(Array(model.catalog.planetIndices), id: \.self, content: row)
-                    }
-                    .themedRow(theme)
+                    upNow
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .listRowBackground(Color.clear)
                 } else {
-                    ForEach(results, id: \.self, content: row)
+                    ForEach(results, id: \.self) { row($0) }
                         .themedRow(theme)
                 }
             }
@@ -44,7 +43,52 @@ struct SearchView: View {
         }
     }
 
-    private func row(_ index: Int) -> some View {
+    /// Objects inside the altitude limits right now.
+    @ViewBuilder
+    private var upNow: some View {
+        let items = model.upNow(upNowKind, order: upNowOrder)
+        Section {
+            Picker("Show", selection: $upNowKind) {
+                ForEach(AppModel.UpNowKind.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Sort", selection: $upNowOrder) {
+                ForEach(AppModel.UpNowOrder.allCases) { Text($0.label).tag($0) }
+            }
+            if items.isEmpty {
+                Text("Nothing in range right now.").foregroundStyle(theme.secondary)
+            }
+            ForEach(items) { item in
+                row(item.index, detail: upNowDetail(item))
+            }
+        } header: {
+            Text("Up Now")
+        } footer: {
+            Text(upNowFooter)
+        }
+        .themedRow(theme)
+    }
+
+    private func upNowDetail(_ item: AppModel.UpNowItem) -> String {
+        var s = "Alt \(Int(item.altitude.rounded()))°"
+        if let leaves = item.leaves {
+            s += " · until \(leaves.formatted(date: .omitted, time: .shortened))"
+        } else {
+            s += " · 12+ hours"
+        }
+        return s
+    }
+
+    private var upNowFooter: String {
+        let r = model.altitudeRange
+        let range = r.lowerBound > 0 || r.upperBound < 90
+            ? "between \(Int(r.lowerBound))° and \(Int(r.upperBound))° altitude (Settings › Altitude Limits)"
+            : "above the horizon"
+        let mags = upNowKind == .planets ? "" : " Down to the map's faintest magnitude setting."
+        return "Objects \(range), and how long they stay there.\(mags)"
+    }
+
+    private func row(_ index: Int, detail: String? = nil) -> some View {
         let obj = model.catalog[index]
         let limitNote = model.limitNote(index)
         return Button {
@@ -65,8 +109,18 @@ struct SearchView: View {
                             .font(.caption)
                             .foregroundStyle(theme.secondary)
                     }
+                    if let detail {
+                        Text(detail)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(theme.secondary)
+                    }
                 }
                 Spacer()
+                if model.lastObserved(index) != nil {
+                    Image(systemName: "checkmark.seal")
+                        .foregroundStyle(theme.secondary)
+                        .accessibilityLabel("Observed")
+                }
                 if index == model.targetIndex {
                     Image(systemName: "checkmark").foregroundStyle(theme.accent)
                 }

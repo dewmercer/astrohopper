@@ -42,6 +42,7 @@ final class AppModel {
     let motion = MotionTracker()
     let telescope = TelescopeController()
     let location = LocationProvider()
+    let log: ObservingLog
     private(set) var catalog: Catalog
     @ObservationIgnored private let planets: Planets?
     @ObservationIgnored let hitTargets = HitTargets()
@@ -57,6 +58,13 @@ final class AppModel {
     var dsoMag: Int { didSet { defaults.set(dsoMag, forKey: "mag_dso_level_val") } }
     var fontBoost: Int { didSet { defaults.set(fontBoost, forKey: "user_fs") } }
     var nightMode: Bool { didSet { save(nightMode, "NM_checked") } }
+    /// Red display at minimum brightness that stays that way until turned off.
+    var nightVisionLock: Bool {
+        didSet {
+            defaults.set(nightVisionLock, forKey: "night_lock")
+            if nightVisionLock { nightMode = true }
+        }
+    }
     var alignOnDSO: Bool { didSet { save(alignOnDSO, "align_dso_checked") } }
     var showStarNames: Bool { didSet { save(showStarNames, "show_star_names_checked") } }
     var pinchZoom: Bool { didSet { save(pinchZoom, "pinch_zoom") } }
@@ -144,7 +152,8 @@ final class AppModel {
 
     var loadError: String?
 
-    init() {
+    init(log: ObservingLog = ObservingLog()) {
+        self.log = log
         let d = UserDefaults.standard
         func flag(_ key: String, _ def: Bool) -> Bool {
             (d.string(forKey: "opt_" + key)).map { $0 == "1" } ?? def
@@ -153,6 +162,7 @@ final class AppModel {
         dsoMag = d.object(forKey: "mag_dso_level_val") as? Int ?? 5
         fontBoost = d.object(forKey: "user_fs") as? Int ?? 0
         nightMode = flag("NM_checked", false)
+        nightVisionLock = d.bool(forKey: "night_lock")
         alignOnDSO = flag("align_dso_checked", false)
         showStarNames = flag("show_star_names_checked", true)
         pinchZoom = flag("pinch_zoom", true)
@@ -263,6 +273,14 @@ final class AppModel {
         Sky.equatorialToENU(date: date, latDegrees: location.latitude, lonDegrees: location.longitude)
     }
 
+    /// Where an object appears (east-north-up), with refraction: where the
+    /// telescope has to point to see it.
+    func skyENU(_ obj: SkyObject, _ date: Date) -> Vec3 {
+        Refraction.apparent(equatorialToENU(date) * obj.eq)
+    }
+
+    func skyENU(_ index: Int, _ date: Date) -> Vec3 { skyENU(catalog[index], date) }
+
     private func setAligned(_ value: Bool) {
         aligned = value
     }
@@ -273,7 +291,7 @@ final class AppModel {
         let cam = cameraRays()
         let (alt, az) = cam.altAz
         guard let t = guideObject else { return (alt, az, nil, nil) }
-        let ray = equatorialToENU(date) * t.eq
+        let ray = skyENU(t, date)
         let x = -dot(cam.left, ray), y = dot(cam.top, ray), z = dot(cam.fwd, ray)
         return (alt, az, atan2(y, z) * rad2deg, atan2(x, z) * rad2deg)
     }
@@ -307,6 +325,7 @@ final class AppModel {
         alignmentError = nil
         skippedSuggestions = []
         suggestedAlignIndex = nil
+        firstStarSuggestion = nil
         selectMode = .align
     }
 
@@ -324,6 +343,15 @@ final class AppModel {
 
     /// Suggests a different star for the next alignment step.
     func suggestAnotherStar() {
+        if !isAligningNextStar, let first = firstStarSuggestion, let t = targetIndex {
+            skippedSuggestions.insert(first)
+            firstStarSuggestion = starNear(t, excluding: skippedSuggestions)
+            if firstStarSuggestion == nil {
+                skippedSuggestions = []
+                firstStarSuggestion = starNear(t)
+            }
+            return
+        }
         if let s = suggestedAlignIndex { skippedSuggestions.insert(s) }
         suggestNextStar()
         if suggestedAlignIndex == nil, !skippedSuggestions.isEmpty {
@@ -341,7 +369,7 @@ final class AppModel {
             let o = catalog[i]
             guard o.name != nil, o.name != "Moon", shown[o.type] == true else { continue }
             guard (o.type == .star && o.mag <= maxMag) || o.type == .planet else { continue }
-            let enu = toENU * o.eq
+            let enu = Refraction.apparent(toENU * o.eq)
             // keep a little inside the limits, so the star can be reached and centered
             if let max = maxAltitude, enu.z > sin((max - 2) * deg2rad) { continue }
             if let min = minAltitude, enu.z < sin((min + 2) * deg2rad) { continue }
@@ -350,10 +378,112 @@ final class AppModel {
         suggestedAlignIndex = Alignment.suggest(candidates: candidates, used: alignSamples.map(\.star))
     }
 
+    /// A star near the target to align on first, when re-aligning for
+    /// accuracy there (see `realignNearTarget()`).
+    private(set) var firstStarSuggestion: Int?
+
+    /// The star suggested for the alignment step in progress, if any.
+    var alignSuggestion: Int? {
+        if isAligningNextStar { return suggestedAlignIndex }
+        return selectMode == .align ? firstStarSuggestion : nil
+    }
+
     /// The suggested alignment star while aligning, otherwise the target.
     var guideObject: SkyObject? {
-        if isAligningNextStar, let s = suggestedAlignIndex { return catalog[s] }
+        if let s = alignSuggestion { return catalog[s] }
         return target
+    }
+
+    // MARK: Alignment health
+
+    /// The phone took a hard knock since the last alignment, so it may have
+    /// shifted on the tube.
+    private(set) var bumpedSinceAlignment = false
+    /// The phone and an aligned mount have disagreed for a while, by this
+    /// many degrees: the phone has probably moved on the tube.
+    private(set) var phoneMountDisagreement: Double?
+    @ObservationIgnored private var disagreementSamples = 0
+
+    /// Called when the motion sensors report a jolt.
+    func phoneWasBumped() {
+        if aligned && selectMode == .target { bumpedSinceAlignment = true }
+    }
+
+    func dismissAlignmentWarning() {
+        bumpedSinceAlignment = false
+        phoneMountDisagreement = nil
+        disagreementSamples = -600  // don't warn again for a minute
+    }
+
+    /// Degrees from the target to the nearest alignment star.
+    func alignmentDistance(to index: Int, date: Date = Date()) -> Double? {
+        guard aligned, !alignSamples.isEmpty else { return nil }
+        let t = skyENU(index, date)
+        // where the telescope pointed for each star, against where it has to
+        // point now: what matters is how far the tube has moved
+        return alignSamples.map { s in
+            acos(max(-1, min(1, dot(s.star, t)))) * rad2deg
+        }.min()
+    }
+
+    /// Beyond this distance from the alignment stars, accuracy suffers.
+    var alignmentReach: Double { alignSamples.count >= 2 ? 90 : 45 }
+
+    /// A warning about the alignment for the card, or nil when it looks good.
+    func alignmentWarning(date: Date = Date()) -> String? {
+        guard aligned, selectMode == .target else { return nil }
+        if let d = phoneMountDisagreement {
+            return "The phone and the mount disagree by \(d.formatted(.number.precision(.fractionLength(1))))°. The phone may have moved on the tube. Align again."
+        }
+        if bumpedSinceAlignment {
+            return "The phone was bumped. Check that a star is still where the map shows it, or align again."
+        }
+        if let t = targetIndex, let d = alignmentDistance(to: t, date: date), d > alignmentReach {
+            return "\(Int(d))° from the alignment star\(alignSamples.count > 1 ? "s" : ""). Aligning on a star near \(catalog[t].displayName) is more accurate."
+        }
+        return nil
+    }
+
+    /// The bright star nearest a target, well inside the altitude limits.
+    func starNear(_ index: Int, date: Date = Date(), excluding: Set<Int> = []) -> Int? {
+        let t = skyENU(index, date)
+        let maxMag = max(2.5, min(Double(starMag), 3.5))
+        var best: (index: Int, distance: Double)?
+        for i in 0..<catalog.count where i != index && !excluding.contains(i) {
+            let o = catalog[i]
+            guard o.type == .star, o.name != nil, o.mag <= maxMag else { continue }
+            let enu = skyENU(o, date)
+            if enu.z < sin(max(minAltitude ?? 0, 0) * deg2rad + 2 * deg2rad) { continue }
+            if let max = maxAltitude, enu.z > sin((max - 2) * deg2rad) { continue }
+            let d = acos(max(-1, min(1, dot(enu, t))))
+            if best == nil || d < best!.distance { best = (i, d) }
+        }
+        return best?.index
+    }
+
+    /// Starts a new alignment, suggesting a bright star near the target.
+    func realignNearTarget() {
+        guard let t = targetIndex else { return }
+        align()
+        firstStarSuggestion = starNear(t)
+    }
+
+    /// Compares where the phone and an aligned mount point; called often.
+    private func checkPhoneAgainstMount() {
+        guard aligned, selectMode == .target, let scope = telescope.pointingENU,
+              telescope.activity == .idle || telescope.activity == .tracking else {
+            disagreementSamples = min(disagreementSamples, 0)
+            return
+        }
+        let d = acos(max(-1, min(1, dot(cameraRays().fwd, scope)))) * rad2deg
+        if d > 1.5 {
+            disagreementSamples += 1
+            // three seconds in a row, so a moving phone doesn't count
+            if disagreementSamples >= 30 { phoneMountDisagreement = d }
+        } else {
+            disagreementSamples = min(disagreementSamples, 0)
+            if d < 1 { phoneMountDisagreement = nil }
+        }
     }
 
     /// Leaves alignment mode (or drops the chosen star) and restores the
@@ -372,6 +502,7 @@ final class AppModel {
             return
         }
         selectMode = .target
+        firstStarSuggestion = nil
         if let p = previousAlignment {
             alignment = p.model
             alignSamples = p.samples
@@ -458,7 +589,7 @@ final class AppModel {
     /// the pointing model to all of them.
     /// `reading` is the sensor reading to align with (by default the latest).
     func selectAlign(_ index: Int, date: Date = Date(), reading: MotionTracker.Reading? = nil) {
-        let star = equatorialToENU(date) * catalog[index].eq
+        let star = skyENU(index, date)
         let r = reading ?? motion.current
         let base = useCompass ? (r.compassAlpha ?? 0) : 0
         let attitude = Mat3.rotZ(degrees: aligned ? r.gyroAlpha + alphaDiff : base + alphaUserOffset) * r.tilt
@@ -480,6 +611,10 @@ final class AppModel {
         setAligned(true)
         alignIndex = index
         previousAlignment = nil
+        firstStarSuggestion = nil
+        bumpedSinceAlignment = false
+        phoneMountDisagreement = nil
+        disagreementSamples = 0
         if alignSamples.count < alignStarsRequired {
             selectMode = .align
             skippedSuggestions = []
@@ -493,19 +628,20 @@ final class AppModel {
     func slew(to index: Int) {
         telescope.goto(name: catalog[index].displayName) { [weak self] date in
             guard let self else { return Vec3(0, 0, 1) }
-            return equatorialToENU(date) * catalog[index].eq
+            return skyENU(index, date)
         }
     }
 
     /// Called several times a second: tracks whether the target (or the
     /// suggested alignment star) has entered the finder or eyepiece circle.
     func updateProximity(date: Date = Date()) {
+        checkPhoneAgainstMount()
         guard aligned, let g = guideObject else {
             guideInFinder = false
             guideInEyepiece = false
             return
         }
-        let ray = equatorialToENU(date) * g.eq
+        let ray = skyENU(g, date)
         let distance = acos(max(-1, min(1, dot(cameraRays().fwd, ray)))) * rad2deg
         func inside(_ diameter: Double?, _ was: Bool) -> Bool {
             guard let diameter else { return false }
@@ -568,7 +704,7 @@ final class AppModel {
     /// Why an object can't be selected right now, or nil if it can: objects
     /// outside the altitude limits can't be targets or alignment stars.
     func limitNote(_ index: Int, date: Date = Date()) -> String? {
-        let z = (equatorialToENU(date) * catalog[index].eq).z
+        let z = skyENU(index, date).z
         if let max = maxAltitude, z > sin(max * deg2rad) { return "Above the \(Int(max))° maximum altitude" }
         if let min = minAltitude, z < sin(min * deg2rad) { return "Below the \(Int(min))° minimum altitude" }
         return nil
@@ -618,6 +754,176 @@ final class AppModel {
         var c = URLComponents(string: "https://en.wikipedia.org/w/index.php")!
         c.queryItems = [URLQueryItem(name: "search", value: Format.wikipediaSearchTerm(name))]
         return c.url
+    }
+
+    // MARK: Visibility
+
+    /// The altitude range objects must be in: the limits, or the horizon.
+    var altitudeRange: ClosedRange<Double> { max(minAltitude ?? 0, 0)...(maxAltitude ?? 90) }
+
+    /// Apparent altitude of an object over time, in degrees. Planets and the
+    /// Moon move: their positions are computed hourly and interpolated.
+    func altitudeFunction(_ index: Int, from start: Date, hours: Double = 24) -> Visibility.Altitude {
+        let lat = location.latitude, lon = location.longitude
+        let obj = catalog[index]
+        var eq: (Date) -> Vec3 = { _ in obj.eq }
+        if obj.type == .planet, let planets, let name = obj.name {
+            let samples = (0...Int(hours.rounded(.up))).map { h -> Vec3 in
+                let p = planets.raDec(of: name, julianDayUTC: Sky.julianDay(start.addingTimeInterval(Double(h) * 3600)),
+                                      lat: lat, lon: lon)
+                return Sky.equatorial(ra: p.ra, de: p.de)
+            }
+            eq = { date in
+                let t = max(0, min(Double(samples.count - 1), date.timeIntervalSince(start) / 3600))
+                let i = min(Int(t), samples.count - 2), f = t - Double(i)
+                return normalize(samples[i] * (1 - f) + samples[i + 1] * f)
+            }
+        }
+        return { date in
+            let z = Sky.equatorialToENU(date: date, latDegrees: lat, lonDegrees: lon).r2
+            return Refraction.apparentAltitude(asin(max(-1, min(1, dot(z, eq(date))))) * rad2deg)
+        }
+    }
+
+    /// When the object next leaves (or enters) the altitude range, and
+    /// whether that is at the top of the range.
+    func nextRangeChange(_ index: Int, from date: Date = Date(), hours: Double = 24)
+        -> (date: Date, inside: Bool, atTop: Bool)? {
+        let altitude = altitudeFunction(index, from: date, hours: hours)
+        let range = altitudeRange
+        let insideNow = range.contains(altitude(date))
+        guard let change = Visibility.nextChange(from: date, hours: hours, inside: { range.contains(altitude($0)) })
+        else { return nil }
+        // leaving through the top, or entering from above
+        let mid = (range.lowerBound + range.upperBound) / 2
+        let atTop = altitude(insideNow ? change.addingTimeInterval(30) : change.addingTimeInterval(-30)) > mid
+        return (change, !insideNow, atTop)
+    }
+
+    /// One line for the target card, such as "Sets below 15° at 23:40 ·
+    /// highest at 21:10 (64°)".
+    func visibilitySummary(_ index: Int, date: Date = Date()) -> String {
+        let range = altitudeRange
+        let hasMin = range.lowerBound > 0
+        func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+        var parts: [String] = []
+        if let c = nextRangeChange(index, from: date) {
+            switch (c.inside, c.atTop) {
+            case (false, false): parts.append(hasMin ? "Sets below \(Int(range.lowerBound))° at \(time(c.date))" : "Sets at \(time(c.date))")
+            case (false, true): parts.append("Rises above \(Int(range.upperBound))° at \(time(c.date))")
+            case (true, false): parts.append(hasMin ? "Rises above \(Int(range.lowerBound))° at \(time(c.date))" : "Rises at \(time(c.date))")
+            case (true, true): parts.append("Drops below \(Int(range.upperBound))° at \(time(c.date))")
+            }
+        } else {
+            parts.append(range.contains(altitudeFunction(index, from: date)(date)) ? "In range all day" : "Out of range all day")
+        }
+        let peak = Visibility.highest(from: date, altitude: altitudeFunction(index, from: date, hours: 12))
+        if peak.date.timeIntervalSince(date) > 120 && peak.altitude > 0 {
+            parts.append("highest at \(time(peak.date)) (\(Int(peak.altitude.rounded()))°)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    enum UpNowKind: String, CaseIterable, Identifiable {
+        case deepSky, planets, stars
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .deepSky: "Deep Sky"
+            case .planets: "Planets"
+            case .stars: "Stars"
+            }
+        }
+    }
+
+    enum UpNowOrder: String, CaseIterable, Identifiable {
+        case brightest, settingSoonest, highest
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .brightest: "Brightest"
+            case .settingSoonest: "Leaving Soonest"
+            case .highest: "Highest"
+            }
+        }
+    }
+
+    struct UpNowItem: Identifiable {
+        var index: Int
+        var altitude: Double
+        /// When it leaves the altitude range, nil if not within 12 hours.
+        var leaves: Date?
+        var id: Int { index }
+    }
+
+    /// Objects inside the altitude range now, at most `limit` of them;
+    /// deep-sky objects and stars down to the map's magnitude limits.
+    func upNow(_ kind: UpNowKind, order: UpNowOrder, date: Date = Date(), limit: Int = 150) -> [UpNowItem] {
+        let toENU = equatorialToENU(date)
+        let range = altitudeRange
+        var found: [(index: Int, altitude: Double)] = []
+        for i in 0..<catalog.count {
+            let o = catalog[i]
+            switch kind {
+            case .deepSky:
+                guard o.type != .star && o.type != .planet && o.type != .constellation, o.mag <= Double(dsoMag) else { continue }
+            case .planets:
+                guard o.type == .planet else { continue }
+            case .stars:
+                guard o.type == .star, o.name != nil, o.mag <= Double(starMag) else { continue }
+            }
+            let alt = Refraction.apparentAltitude(asin(max(-1, min(1, (toENU * o.eq).z))) * rad2deg)
+            if range.contains(alt) { found.append((i, alt)) }
+        }
+        if order == .highest {
+            found.sort { $0.altitude > $1.altitude }
+        } else {
+            found.sort { catalog[$0.index].mag < catalog[$1.index].mag }
+        }
+        var items = found.prefix(order == .settingSoonest ? 400 : limit).map { f -> UpNowItem in
+            let alt = altitudeFunction(f.index, from: date, hours: 12)
+            let leaves = Visibility.nextChange(from: date, hours: 12, step: 600) { range.contains(alt($0)) }
+            return UpNowItem(index: f.index, altitude: f.altitude, leaves: leaves)
+        }
+        if order == .settingSoonest {
+            items.sort { ($0.leaves ?? .distantFuture) < ($1.leaves ?? .distantFuture) }
+            items = Array(items.prefix(limit))
+        }
+        return items
+    }
+
+    // MARK: Observing log
+
+    /// The eyepiece in use, from the field of view settings, such as
+    /// "25 mm, 48×".
+    var eyepieceDescription: String {
+        guard eyepieceFocalLength > 0 else { return "" }
+        var s = "\(eyepieceFocalLength.formatted(.number.precision(.fractionLength(0...1)))) mm"
+        if scopeFocalLength > 0 { s += ", \(Int((scopeFocalLength / eyepieceFocalLength).rounded()))×" }
+        return s
+    }
+
+    /// The name an object is logged under.
+    func logName(_ index: Int) -> String { catalog[index].name ?? catalog[index].displayName }
+
+    func lastObserved(_ index: Int) -> LogEntry? { log.latest(logName(index)) }
+
+    /// How many items of the current watch list have been observed.
+    var watchListObservedCount: Int? {
+        guard currentList >= 0 else { return nil }
+        return watchList.lists[currentList].filter { item in
+            catalog.find(item.name).map { lastObserved($0) != nil } ?? false
+        }.count
+    }
+
+    // MARK: Motor test
+
+    /// The phone's pointing as axis angles in the mount's frame (azimuth
+    /// and altitude for an alt-az mount); nil in demo mode.
+    func phoneMountAngles() -> (axis1: Double, axis2: Double)? {
+        guard !motion.isDemo else { return nil }
+        let f = MountModel.frame(telescope.mountType, latitude: location.latitude) * cameraRays().fwd
+        return (atan2(f.x, f.y) * rad2deg, asin(max(-1, min(1, f.z))) * rad2deg)
     }
 
     // MARK: Watch lists

@@ -936,3 +936,287 @@ struct AltitudeLimitSelectionTests {
         #expect(model.telescope.minAltitude == 40 && model.telescope.maxAltitude == nil)
     }
 }
+
+struct RefractionTests {
+    @Test func raisesObjectsNearTheHorizon() {
+        #expect(abs(Refraction.correction(trueAltitude: 0) - 0.48) < 0.03)
+        #expect(abs(Refraction.correction(trueAltitude: 45) - 1.0 / 60) < 0.003)
+        #expect(Refraction.correction(trueAltitude: 90) < 0.001)
+        let v = Refraction.apparent(normalize(Vec3(0.3, 0.9, 0.05)))
+        #expect(abs(length(v) - 1) < 1e-12)
+        #expect(abs(atan2(v.x, v.y) - atan2(0.3, 0.9)) < 1e-12)  // azimuth unchanged
+        #expect(v.z > 0.05 / length(Vec3(0.3, 0.9, 0.05)))
+    }
+}
+
+struct VisibilityTests {
+    @Test func findsWhenAnObjectLeavesTheRange() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // sinks one degree a minute from 30°
+        let alt: Visibility.Altitude = { 30 - $0.timeIntervalSince(start) / 60 }
+        let change = try #require(Visibility.nextChange(from: start, hours: 2) { alt($0) >= 10 })
+        #expect(abs(change.timeIntervalSince(start) - 20 * 60) < 16)
+        #expect(Visibility.nextChange(from: start, hours: 2) { _ in true } == nil)
+    }
+
+    @Test func findsTheHighestPoint() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let alt: Visibility.Altitude = { 60 - pow(($0.timeIntervalSince(start) - 7200) / 600, 2) }
+        let peak = Visibility.highest(from: start, hours: 6, altitude: alt)
+        #expect(abs(peak.date.timeIntervalSince(start) - 7200) < 30)
+        #expect(abs(peak.altitude - 60) < 0.01)
+    }
+}
+
+@MainActor
+struct VisibilityModelTests {
+    @Test func rangeChangesHappenAtTheLimits() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = (model.minAltitude, model.maxAltitude)
+        defer { (model.minAltitude, model.maxAltitude) = saved }
+        model.minAltitude = 20
+        model.maxAltitude = 60
+        let now = Date()
+        for name in ["Vega", "Sirius", "Arcturus", "Polaris"] {
+            let i = try #require(model.catalog.find(name))
+            guard let c = model.nextRangeChange(i, from: now) else { continue }
+            let alt = model.altitudeFunction(i, from: now)(c.date)
+            let bound = c.atTop ? 60.0 : 20.0
+            #expect(abs(alt - bound) < 0.3, "\(name) at \(alt)°")
+        }
+        let vega = try #require(model.catalog.find("Vega"))
+        #expect(!model.visibilitySummary(vega, date: now).isEmpty)
+    }
+
+    @Test func upNowListsOnlyObjectsInRange() {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = (model.minAltitude, model.maxAltitude)
+        defer { (model.minAltitude, model.maxAltitude) = saved }
+        model.minAltitude = 15
+        model.maxAltitude = 70
+        let items = model.upNow(.stars, order: .brightest)
+        #expect(!items.isEmpty)
+        for item in items {
+            #expect(item.altitude >= 15 && item.altitude <= 70)
+            #expect(model.limitNote(item.index) == nil)
+        }
+        let mags = items.map { model.catalog[$0.index].mag }
+        #expect(mags == mags.sorted())
+        let soonest = model.upNow(.stars, order: .settingSoonest).compactMap(\.leaves)
+        #expect(soonest == soonest.sorted())
+    }
+}
+
+@MainActor
+struct ObservingLogTests {
+    @Test func logsAndFindsObservations() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("log-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = ObservingLog(url: url)
+        let early = LogEntry(name: "NGC 224", date: Date(timeIntervalSince1970: 1000), eyepiece: "25 mm", note: "faint")
+        let late = LogEntry(name: "NGC224", date: Date(timeIntervalSince1970: 2000), eyepiece: "", note: "")
+        log.add(early)
+        log.add(late)
+        #expect(log.latest("ngc 0224")?.id == late.id)
+        #expect(log.text.contains("faint"))
+
+        let reloaded = ObservingLog(url: url)
+        #expect(reloaded.entries.count == 2)
+        reloaded.delete([late.id])
+        #expect(ObservingLog(url: url).latest("NGC224")?.id == early.id)
+    }
+
+    @Test func watchListCountsObservedItems() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let savedText = model.watchListText
+        defer { _ = model.saveWatchList(savedText) }
+        #expect(model.saveWatchList("test: Vega, Sirius, Arcturus").isEmpty)
+        model.selectWatchList(0)
+        #expect(model.watchListObservedCount == 0)
+        let vega = try #require(model.catalog.find("Vega"))
+        model.log.add(LogEntry(name: model.logName(vega), date: Date(), eyepiece: "", note: ""))
+        #expect(model.watchListObservedCount == 1)
+        #expect(model.lastObserved(vega) != nil)
+    }
+}
+
+@MainActor
+struct AlignmentHealthTests {
+    @Test func warnsFarFromTheAlignmentStarAndOffersOneNearby() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = (model.minAltitude, model.maxAltitude, model.alignStarsRequired)
+        defer { (model.minAltitude, model.maxAltitude, model.alignStarsRequired) = saved }
+        model.minAltitude = nil
+        model.maxAltitude = nil
+        model.alignStarsRequired = 1
+        let sirius = try #require(model.catalog.find("Sirius"))
+        let vega = try #require(model.catalog.find("Vega"))
+        model.align()
+        model.selectAlign(sirius)
+        model.selectTarget(vega)
+        #expect(model.alignmentWarning()?.contains("from the alignment star") == true)
+
+        model.realignNearTarget()
+        let star = try #require(model.alignSuggestion)
+        #expect(model.selectMode == .align && star != vega && model.guideObject?.name == model.catalog[star].name)
+        model.suggestAnotherStar()
+        #expect(model.alignSuggestion != nil && model.alignSuggestion != star)
+        model.selectAlign(star)
+        #expect(model.selectMode == .target && model.alignSuggestion == nil)
+    }
+
+    @Test func aBumpAsksForACheck() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let sirius = try #require(model.catalog.find("Sirius"))
+        model.phoneWasBumped()  // not aligned: nothing to check
+        #expect(model.alignmentWarning() == nil)
+        model.align()
+        model.selectAlign(sirius)
+        model.clearTarget()
+        model.phoneWasBumped()
+        #expect(model.alignmentWarning()?.contains("bumped") == true)
+        model.dismissAlignmentWarning()
+        #expect(model.alignmentWarning() == nil)
+        model.phoneWasBumped()
+        model.align()
+        model.selectAlign(sirius)  // aligning again clears it
+        #expect(model.alignmentWarning() == nil)
+    }
+}
+
+struct MeridianTests {
+    @Test func hourAngleIsPositiveWest() {
+        let alt = 40 * deg2rad
+        #expect(abs(MountModel.hourAngle(Vec3(0, -cos(alt), sin(alt)), latitude: 30)) < 1e-9)
+        #expect(abs(MountModel.hourAngle(Vec3(-1, 0, 0), latitude: 30) - 90) < 1e-9)
+        #expect(abs(MountModel.hourAngle(Vec3(1, 0, 0), latitude: 30) + 90) < 1e-9)
+    }
+
+    @Test func flipIsNeededOnlyAcrossTheMeridian() {
+        #expect(TelescopeController.needsMeridianFlip(side: 1, targetHA: -10))
+        #expect(!TelescopeController.needsMeridianFlip(side: 1, targetHA: -3))
+        #expect(!TelescopeController.needsMeridianFlip(side: 1, targetHA: 60))
+        #expect(TelescopeController.needsMeridianFlip(side: -1, targetHA: 10))
+        #expect(!TelescopeController.needsMeridianFlip(side: nil, targetHA: 50))
+    }
+
+    @Test func equatorialGotoStaysOnTheSameSideOfThePier() {
+        let m = MountModel(type: .equatorial, latitude: 40)
+        let target = m.direction(30, 50)
+        let a = m.axes(for: target, near: (25, 45))
+        #expect(abs(a.axis1 - 30) < 1e-6 && abs(a.axis2 - 50) < 1e-6)
+        let b = m.axes(for: target, near: (200, 120))
+        #expect(abs(b.axis1 - -150) < 1e-6 && abs(b.axis2 - 130) < 1e-6)
+        #expect(length(m.direction(b.axis1, b.axis2) - target) < 1e-9)
+        // alt-az mounts never take the over-the-top solution
+        let altAz = MountModel(type: .altAz, latitude: 40)
+        let c = altAz.axes(for: altAz.direction(30, 50), near: (200, 120))
+        #expect(abs(c.axis1 - 30) < 1e-6)
+    }
+}
+
+extension TelescopeSessionTests {
+    func scope(port: UInt16, mount: MountType = .altAz) async throws -> TelescopeController {
+        let scope = TelescopeController()
+        scope.enabled = true
+        scope.connectionMode = .network
+        scope.networkHost = "127.0.0.1"
+        scope.mountType = mount
+        scope.minAltitude = 0
+        scope.port = port
+        scope.connect()
+        try await waitUntil { scope.state == .connected }
+        return scope
+    }
+
+    func restore(_ scope: TelescopeController) {
+        scope.disconnect()
+        scope.reverseAxis1 = false
+        scope.reverseAxis2 = false
+        scope.mountType = .altAz
+        scope.trackAfterGoto = true
+        scope.enabled = false
+    }
+
+    @Test func reversedAxesAreHiddenFromTheModel() async throws {
+        let fake = try FakeSkyPortal()
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let scope = try await scope(port: port)
+        defer { restore(scope) }
+        scope.reverseAxis1 = true
+        scope.reverseAxis2 = true
+        scope.trackAfterGoto = false
+        fake.setAxes(-30, -20)  // encoders that count the other way
+        try await waitUntil { scope.axes.map { abs($0.axis2 - 20) < 0.01 } ?? false }
+        #expect(abs(scope.axes!.axis1 - 30) < 0.01)
+
+        let truth = MountModel(type: .altAz, latitude: 32)
+        scope.addAlignmentStar(index: 0, star: truth.direction(30, 20), latitude: 32, restart: true)
+        try await waitUntil { scope.isAligned }
+        scope.goto(name: "Target") { _ in truth.direction(100, 45) }
+        try await waitUntil { scope.activity == .idle && scope.targetName != nil }
+        #expect(abs(fake.axes.0 + 100) < 0.1 && abs(fake.axes.1 + 45) < 0.1, "at \(fake.axes)")
+
+        scope.reverseAxis2 = false  // the alignment no longer holds
+        #expect(!scope.isAligned)
+    }
+
+    @Test func nudgeMovesOneAxisAndStops() async throws {
+        let fake = try FakeSkyPortal()
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let scope = try await scope(port: port)
+        defer { restore(scope) }
+        fake.setAxes(10, 30)
+        try await scope.nudge(axis: 2, sign: 1)
+        #expect(fake.axes.1 > 31.5 && fake.axes.1 < 32.8, "at \(fake.axes.1)°")
+        #expect(abs(fake.axes.0 - 10) < 0.01)
+        try await scope.nudge(axis: 2, sign: -1)
+        #expect(abs(fake.axes.1 - 30) < 0.6)
+        #expect(scope.activity == .idle)
+    }
+
+    @Test func leavingTheScreenStopsTracking() async throws {
+        let fake = try FakeSkyPortal()
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let (scope, truth) = try await alignedScope(fake, port: port)
+        defer { restore(scope) }
+        scope.trackAfterGoto = true
+        scope.goto(name: "Target") { _ in truth.direction(60, 30) }
+        try await waitUntil { scope.activity == .tracking }
+        await scope.stopForBackground()
+        #expect(scope.activity == .idle)
+        #expect(scope.lastError?.contains("left the screen") == true)
+    }
+
+    @Test func equatorialGotoRefusesAMeridianFlip() async throws {
+        let fake = try FakeSkyPortal()
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let scope = try await scope(port: port, mount: .equatorial)
+        defer { restore(scope) }
+        let lat = 32.0
+        let truth = MountModel(type: .equatorial, latitude: lat)
+        func find(_ ha: ClosedRange<Double>) throws -> (Double, Double) {
+            for a1 in stride(from: -180.0, to: 180, by: 5) {
+                for a2 in stride(from: 0.0, to: 80, by: 5) {
+                    let d = truth.direction(a1, a2)
+                    if d.z > sin(20 * deg2rad), ha.contains(MountModel.hourAngle(d, latitude: lat)) { return (a1, a2) }
+                }
+            }
+            throw CancellationError()
+        }
+        let west = try find(30...80), east = try find(-80 ... -30)
+        fake.setAxes(west.0, west.1)
+        try await waitUntil { scope.axes.map { abs($0.axis1 - west.0) < 0.01 } ?? false }
+        scope.addAlignmentStar(index: 0, star: truth.direction(west.0, west.1), latitude: lat, restart: true)
+        try await waitUntil { scope.isAligned }
+        #expect(scope.pointingSide == 1)
+        let target = truth.direction(east.0, east.1)
+        scope.goto(name: "East") { _ in target }
+        #expect(scope.lastError == TelescopeError.meridianFlip.localizedDescription)
+        #expect(scope.activity == .idle)
+    }
+}

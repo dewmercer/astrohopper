@@ -17,14 +17,17 @@ struct ContentView: View {
             VStack(spacing: 12) {
                 StatusCapsule()
                 Spacer()
-                HStack {
+                HStack(alignment: .bottom) {
                     Spacer()
-                    ZoomControl()
+                    VStack(spacing: 10) {
+                        NightLockButton()
+                        ZoomControl()
+                    }
                 }
                 if model.selectMode == .confirm {
                     ConfirmAlignCard()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if model.isAligningNextStar {
+                } else if model.isAligningNextStar || model.alignSuggestion != nil {
                     AlignStepCard()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if model.target != nil || model.currentList >= 0 {
@@ -62,15 +65,29 @@ struct ContentView: View {
             model.start()
             showOnboarding = model.showTutorial
             UIApplication.shared.isIdleTimerDisabled = true
+            if model.nightVisionLock { ScreenBrightness.dim() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 model.motion.start(trueNorth: model.location.authorized)
                 UIApplication.shared.isIdleTimerDisabled = true
+                if model.nightVisionLock { ScreenBrightness.dim() }
             } else if phase == .background {
                 model.motion.stop()
+                ScreenBrightness.restore()
+                // the limit and meridian checks can't run in the background
+                let app = UIApplication.shared
+                let task = app.beginBackgroundTask()
+                Task {
+                    await model.telescope.stopForBackground()
+                    app.endBackgroundTask(task)
+                }
             }
         }
+        .onChange(of: model.nightVisionLock) { _, on in
+            if on { ScreenBrightness.dim() } else { ScreenBrightness.restore() }
+        }
+        .onChange(of: model.motion.joltCount) { model.phoneWasBumped() }
         .task {
             while !Task.isCancelled {
                 model.tick()
@@ -197,6 +214,9 @@ private struct StatusCapsule: View {
                 Label("Aim at star \(model.alignSamples.count + 1) of \(model.alignStarsRequired), then tap it",
                       systemImage: "scope")
                     .font(.subheadline.weight(.semibold))
+            } else if let s = model.alignSuggestion {
+                Label("Aim at \(model.catalog[s].displayName), then tap it", systemImage: "scope")
+                    .font(.subheadline.weight(.semibold))
             } else {
                 Label("Tap the star you're pointing at", systemImage: "scope")
                     .font(.subheadline.weight(.semibold))
@@ -260,9 +280,15 @@ private struct TargetCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let target = model.target {
+            if let target = model.target, let index = model.targetIndex {
                 header(target)
                 DirectionReadout()
+                TimelineView(.periodic(from: .now, by: 60)) { tl in
+                    Text(model.visibilitySummary(index, date: tl.date))
+                        .font(.footnote)
+                        .foregroundStyle(theme.secondary)
+                }
+                AlignmentWarningRow()
             } else if let item = model.currentWatchItem {
                 Group {
                     if let note = model.watchItemLimitNote {
@@ -274,9 +300,7 @@ private struct TargetCard: View {
                 }
                 .foregroundStyle(theme.secondary)
             }
-            if model.currentList >= 0 || model.isWikiAllowed {
-                actions
-            }
+            actions
             if model.telescope.enabled && model.telescope.isConnected {
                 telescopeControls
             }
@@ -302,6 +326,11 @@ private struct TargetCard: View {
                     Text(target.altNames.joined(separator: ", "))
                         .font(.footnote)
                         .foregroundStyle(theme.secondary)
+                }
+                if let index = model.targetIndex, let seen = model.lastObserved(index) {
+                    Label("Observed \(seen.date.formatted(date: .abbreviated, time: .omitted))", systemImage: "checkmark.seal")
+                        .font(.footnote)
+                        .foregroundStyle(theme.accent)
                 }
             }
             Spacer(minLength: 0)
@@ -366,7 +395,9 @@ private struct TargetCard: View {
                 .accessibilityLabel("Previous in List")
                 VStack(spacing: 0) {
                     Text(model.currentListName).font(.subheadline.weight(.semibold))
-                    Text(model.watchListPosition ?? "").font(.caption).foregroundStyle(theme.secondary)
+                    Text([model.watchListPosition, model.watchListObservedCount.map { "\($0) seen" }]
+                            .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(theme.secondary)
                 }
                 Button { model.watchListStep(1) } label: {
                     Image(systemName: "chevron.right").frame(width: 32, height: 32)
@@ -374,6 +405,15 @@ private struct TargetCard: View {
                 .accessibilityLabel("Next in List")
             }
             Spacer(minLength: 0)
+            if let index = model.targetIndex {
+                Button {
+                    logging = LogTarget(index: index)
+                } label: {
+                    Label("Observed", systemImage: model.lastObserved(index) != nil ? "checkmark.seal.fill" : "checkmark.seal")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Adds this object to your observing log")
+            }
             if model.isWikiAllowed {
                 Button {
                     wikiURL = model.wikipediaURL
@@ -384,7 +424,19 @@ private struct TargetCard: View {
             }
         }
         .buttonStyle(.borderless)
+        .sheet(item: $logging) { target in
+            LogEntryEditor(entry: LogEntry(name: model.logName(target.index), date: Date(),
+                                           eyepiece: model.eyepieceDescription, note: ""), isNew: true)
+                .themed(theme)
+        }
     }
+
+    private struct LogTarget: Identifiable {
+        let index: Int
+        var id: Int { index }
+    }
+
+    @State private var logging: LogTarget?
 }
 
 /// How far to move the telescope toward the target or suggested star, and
@@ -434,6 +486,9 @@ private struct AlignStepCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
 
+    /// Re-aligning near the target, rather than adding a star.
+    private var firstStar: Bool { model.alignSamples.isEmpty }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
@@ -442,13 +497,16 @@ private struct AlignStepCard: View {
                     .foregroundStyle(theme.accent)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Alignment star \(model.alignSamples.count + 1) of \(model.alignStarsRequired)")
+                    Text(firstStar ? "Align near \(model.target?.displayName ?? "the target")"
+                                   : "Alignment star \(model.alignSamples.count + 1) of \(model.alignStarsRequired)")
                         .font(.subheadline)
                         .foregroundStyle(theme.secondary)
-                    if let s = model.suggestedAlignIndex {
+                    if let s = model.alignSuggestion {
                         let star = model.catalog[s]
                         Text(star.displayName).font(.title3.bold())
-                        Text("Point the telescope at \(star.displayName), then tap it on the map. Any other bright star far from the first works too.")
+                        Text(firstStar
+                             ? "Point the telescope at \(star.displayName), close to your target, then tap it on the map."
+                             : "Point the telescope at \(star.displayName), then tap it on the map. Any other bright star far from the first works too.")
                             .font(.footnote)
                             .foregroundStyle(theme.secondary)
                     } else {
@@ -460,11 +518,11 @@ private struct AlignStepCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            if model.suggestedAlignIndex != nil {
+            if model.alignSuggestion != nil {
                 DirectionReadout()
             }
             HStack {
-                if let s = model.suggestedAlignIndex {
+                if let s = model.alignSuggestion {
                     Button("Other Star") { model.suggestAnotherStar() }
                     if model.telescope.isConnected && model.telescope.isAligned {
                         Button("Slew There") { model.slew(to: s) }
@@ -472,8 +530,12 @@ private struct AlignStepCard: View {
                     }
                 }
                 Spacer()
-                Button("Done") { model.finishAlign() }
-                    .accessibilityHint("Finishes the alignment with the stars aligned so far")
+                if firstStar {
+                    Button("Cancel") { model.cancelAlign() }
+                } else {
+                    Button("Done") { model.finishAlign() }
+                        .accessibilityHint("Finishes the alignment with the stars aligned so far")
+                }
             }
             .buttonStyle(.bordered)
         }
@@ -637,4 +699,77 @@ private struct BottomBar: View {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+// MARK: Alignment warning
+
+/// Says when the alignment may no longer be accurate, with a way to fix it.
+private struct AlignmentWarningRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { tl in
+            if let warning = model.alignmentWarning(date: tl.date) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(warning).font(.footnote)
+                        HStack(spacing: 16) {
+                            if let t = model.targetIndex, let star = model.starNear(t, date: tl.date) {
+                                Button("Align on \(model.catalog[star].displayName)") { model.realignNearTarget() }
+                            }
+                            Button("Dismiss") { model.dismissAlignmentWarning() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .foregroundStyle(theme.night ? Color.red : Color.orange)
+            }
+        }
+    }
+}
+
+// MARK: Night vision lock
+
+private struct NightLockButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button {
+            model.nightVisionLock.toggle()
+        } label: {
+            Image(systemName: model.nightVisionLock ? "moon.fill" : "moon")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
+        .floatingBackground(theme, in: Circle())
+        .accessibilityLabel("Night Vision Lock")
+        .accessibilityValue(model.nightVisionLock ? "On" : "Off")
+        .accessibilityHint("Keeps the screen red and at minimum brightness")
+    }
+}
+
+/// Dims the screen for night vision, and puts it back afterwards.
+@MainActor
+enum ScreenBrightness {
+    private static var saved: CGFloat?
+
+    private static var screen: UIScreen? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+    }
+
+    static func dim() {
+        guard let screen else { return }
+        if saved == nil { saved = screen.brightness }
+        screen.brightness = 0
+    }
+
+    static func restore() {
+        guard let value = saved, let screen else { return }
+        screen.brightness = value
+        saved = nil
+    }
 }
