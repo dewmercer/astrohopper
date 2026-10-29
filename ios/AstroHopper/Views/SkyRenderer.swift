@@ -27,7 +27,8 @@ struct SkyRenderer {
 
     func draw(_ ctx: inout GraphicsContext) {
         let w = size.width, h = size.height
-        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+        // in camera view the camera image shows through
+        if !model.cameraView { ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black)) }
         guard w > 0, h > 0 else { return }
 
         let cam = model.cameraRays()
@@ -37,7 +38,7 @@ struct SkyRenderer {
         let toENU = model.equatorialToENU(date)
         // where objects appear, with refraction
         let place: (Vec3) -> Vec3 = { camera * Refraction.apparent(toENU * $0) }
-        let proj = Projection(fovDegrees: model.fov, width: w, height: h)
+        let proj = model.projection(width: w, height: h)
         let catalog = model.catalog
         let waitingForAlign = model.waitingForAlign
         let targetIndex = model.targetIndex, alignIndex = model.alignIndex
@@ -81,7 +82,9 @@ struct SkyRenderer {
                 targets.append((pos.x, pos.y, si))
             }
         }
-        if targetIndex == nil && suggestion == nil && model.aligned {
+        if model.cameraView {
+            plotCrosshair(ctx: &ctx)
+        } else if targetIndex == nil && suggestion == nil && model.aligned {
             plotCross(ctx: &ctx)
         }
         plotFieldCircles(proj: proj, ctx: &ctx)
@@ -116,7 +119,10 @@ struct SkyRenderer {
         } else {
             color = style.star
         }
-        let fill: Color = star.type == .star ? color : .black
+        // over the camera image, symbols are outlines, so the real star shows inside
+        let overImage = model.cameraView
+        let fill: Color = overImage ? .clear : (star.type == .star ? color : .black)
+        if overImage && (star.type == .star || star.type == .planet) { sz += 3 }
 
         func circle(_ r: Double) -> Path {
             Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
@@ -154,11 +160,11 @@ struct SkyRenderer {
             diamond.addLine(to: CGPoint(x: x + sz, y: y))
             diamond.addLine(to: CGPoint(x: x, y: y - sz))
             diamond.closeSubpath()
-            ctx.fill(diamond, with: .color(.black))
+            ctx.fill(diamond, with: .color(overImage ? .clear : .black))
             ctx.stroke(diamond, with: .color(color), lineWidth: 2)
         case .star, .planet:
             ctx.fill(circle(sz), with: .color(fill))
-            ctx.stroke(circle(sz), with: .color(color), lineWidth: 1)
+            ctx.stroke(circle(sz), with: .color(color), lineWidth: overImage ? 1.5 : 1)
         }
 
         guard star.name != nil || highlight >= 2 else { return result }
@@ -214,7 +220,7 @@ struct SkyRenderer {
         for (diameter, label, inside) in [(circles.finder, "Finder", model.guideInFinder),
                                           (circles.eyepiece, "Eyepiece", model.guideInEyepiece)] {
             guard let diameter else { continue }
-            let r = sin(diameter / 2 * deg2rad) / (2 * proj.limX) * size.width
+            let r = proj.offset(degrees: diameter / 2) / (2 * proj.limX) * size.width
             guard r >= 3 else { continue }
             let path = Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
             let color = inside ? style.bearing : style.cross
@@ -267,6 +273,21 @@ struct SkyRenderer {
         ctx.stroke(path, with: .color(style.align), lineWidth: 2)
         ctx.draw(Text("Scope").font(font(2.5)).foregroundStyle(style.align),
                  at: CGPoint(x: x + 18, y: y + 18), anchor: .topLeading)
+    }
+
+    /// Fine crosshairs for centering a star in camera view, with a gap in
+    /// the middle so the star itself stays visible.
+    private func plotCrosshair(ctx: inout GraphicsContext) {
+        let cx = size.width / 2, cy = size.height / 2
+        var path = Path()
+        for (dx, dy) in [(1.0, 0.0), (0, 1), (-1, 0), (0, -1)] {
+            path.move(to: CGPoint(x: cx + 8 * dx, y: cy + 8 * dy))
+            path.addLine(to: CGPoint(x: cx + 60 * dx, y: cy + 60 * dy))
+        }
+        path.addEllipse(in: CGRect(x: cx - 24, y: cy - 24, width: 48, height: 48))
+        // a dark outline keeps the lines visible over a bright image
+        ctx.stroke(path, with: .color(.black.opacity(0.6)), lineWidth: 3)
+        ctx.stroke(path, with: .color(style.cross), lineWidth: 1.2)
     }
 
     private func plotCross(ctx: inout GraphicsContext) {

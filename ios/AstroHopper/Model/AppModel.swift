@@ -43,6 +43,7 @@ final class AppModel {
     let telescope = TelescopeController()
     let location = LocationProvider()
     let log: ObservingLog
+    let camera = CameraController()
     private(set) var catalog: Catalog
     @ObservationIgnored private let planets: Planets?
     @ObservationIgnored let hitTargets = HitTargets()
@@ -116,8 +117,10 @@ final class AppModel {
     }
 
     /// The telescope's direction in the phone's coordinates (x right, y
-    /// toward the top edge, z out of the screen), before alignment.
+    /// toward the top edge, z out of the screen), before alignment: set by
+    /// the phone angle, or out of the back in camera view.
     var pointingAxis: Vec3 {
+        if cameraView { return Vec3(0, 0, -1) }
         let a = phoneAngle * deg2rad
         return Vec3(0, cos(a), -sin(a))
     }
@@ -144,6 +147,29 @@ final class AppModel {
         (finderCircle && finderFOV > 0 ? finderFOV : nil, eyepieceCircle ? eyepieceFOV : nil)
     }
 
+    // MARK: Camera view
+
+    /// The camera image is shown behind the map, and the camera's axis
+    /// (out of the back of the phone) is where the telescope points.
+    var cameraView = false {
+        didSet {
+            guard cameraView != oldValue else { return }
+            // an alignment in progress used the other axis
+            if waitingForAlign {
+                if alignSamples.isEmpty { cancelAlign() } else { finishAlign() }
+            }
+            if cameraView { camera.start() } else { camera.stop() }
+        }
+    }
+
+    /// The map's projection for a view of this size: the camera's own in
+    /// camera view, so stars line up with the image.
+    func projection(width: Double, height: Double) -> Projection {
+        guard cameraView else { return Projection(fovDegrees: fov, width: width, height: height) }
+        return Projection(cameraFieldOfView: camera.fieldOfView, aspect: camera.aspect, zoom: camera.zoom,
+                          width: width, height: height)
+    }
+
     // MARK: Pointing state
 
     /// `align`: waiting for the user to tap the alignment star; `confirm`:
@@ -158,6 +184,8 @@ final class AppModel {
     private(set) var useCompass = false
     private(set) var compassAvailable = false
     private var alignment = PointingModel()
+    /// Whether the alignment was made in camera view, along the camera's axis.
+    private(set) var alignedWithCamera = false
     /// Stars used in the current alignment, in order.
     private(set) var alignSamples: [AlignmentSample] = []
     /// RMS mismatch of a multi-star alignment, degrees.
@@ -174,7 +202,8 @@ final class AppModel {
     @ObservationIgnored private var pressStart: TimeInterval?
     /// Alignment in effect before `align()`, restored by `cancelAlign()`.
     @ObservationIgnored private var previousAlignment: (aligned: Bool, model: PointingModel, samples: [AlignmentSample],
-                                                        error: Double?, alphaDiff: Double, offset: Double, index: Int?)?
+                                                        error: Double?, alphaDiff: Double, offset: Double, index: Int?,
+                                                        camera: Bool)?
     @ObservationIgnored private var planetsComputedAt: (date: Date, lat: Double, lon: Double)?
 
     // MARK: Watch lists and user objects
@@ -298,7 +327,20 @@ final class AppModel {
     }
 
     func cameraRays() -> CameraRays {
-        CameraRays(deviceToENU: measuredAttitude, alignment: aligned ? alignment : PointingModel(tubeAxis: pointingAxis))
+        rays(measuredAttitude, alignment: aligned ? currentAlignment : nil)
+    }
+
+    /// Rays for an attitude; without an alignment, along the nominal axis.
+    private func rays(_ attitude: Mat3, alignment: PointingModel?) -> CameraRays {
+        let a = alignment ?? PointingModel(tubeAxis: pointingAxis)
+        return cameraView ? CameraRays(cameraAttitude: attitude, alignment: a)
+                          : CameraRays(deviceToENU: attitude, alignment: a)
+    }
+
+    /// The alignment for the current axis. One made along the other axis
+    /// still corrects the sensors, but not how that axis sits on the tube.
+    private var currentAlignment: PointingModel {
+        alignedWithCamera == cameraView ? alignment : PointingModel(world: alignment.world, tubeAxis: pointingAxis)
     }
 
     /// Device-to-ENU attitude from the sensors, before alignment corrections.
@@ -355,7 +397,8 @@ final class AppModel {
             // realign in manual mode: keep bearing
             alphaUserOffset = motion.gyroAlpha + alphaDiff - baseAlpha
         }
-        previousAlignment = (aligned, alignment, alignSamples, alignmentError, alphaDiff, alphaUserOffset, alignIndex)
+        previousAlignment = (aligned, alignment, alignSamples, alignmentError, alphaDiff, alphaUserOffset, alignIndex,
+                             alignedWithCamera)
         setAligned(false)
         alignIndex = nil
         alignSamples = []
@@ -469,6 +512,9 @@ final class AppModel {
     /// A warning about the alignment for the card, or nil when it looks good.
     func alignmentWarning(date: Date = Date()) -> String? {
         guard aligned, selectMode == .target else { return nil }
+        if alignedWithCamera != cameraView {
+            return "Aligned with the camera \(alignedWithCamera ? "on" : "off"). Align again for full accuracy."
+        }
         if let d = phoneMountDisagreement {
             return "The phone and the mount disagree by \(d.formatted(.number.precision(.fractionLength(1))))°. The phone may have moved on the tube. Align again."
         }
@@ -507,7 +553,7 @@ final class AppModel {
 
     /// Compares where the phone and an aligned mount point; called often.
     private func checkPhoneAgainstMount() {
-        guard aligned, selectMode == .target, let scope = telescope.pointingENU,
+        guard aligned, selectMode == .target, alignedWithCamera == cameraView, let scope = telescope.pointingENU,
               telescope.activity == .idle || telescope.activity == .tracking else {
             disagreementSamples = min(disagreementSamples, 0)
             return
@@ -547,6 +593,7 @@ final class AppModel {
             alphaDiff = p.alphaDiff
             alphaUserOffset = p.offset
             alignIndex = p.index
+            alignedWithCamera = p.camera
             setAligned(p.aligned)
         }
         previousAlignment = nil
@@ -646,8 +693,9 @@ final class AppModel {
         let base = useCompass ? (r.compassAlpha ?? 0) : 0
         let attitude = Mat3.rotZ(degrees: aligned ? r.gyroAlpha + alphaDiff : base + alphaUserOffset) * r.tilt
         if alignSamples.isEmpty || !aligned {
-            let cam = CameraRays(deviceToENU: attitude, alignment: PointingModel(tubeAxis: pointingAxis))
+            let cam = rays(attitude, alignment: nil)
             alignment = PointingModel(world: Alignment.oneStar(camera: cam, star: star), tubeAxis: pointingAxis)
+            alignedWithCamera = cameraView
             alphaDiff = (base + alphaUserOffset) - r.gyroAlpha
             alignSamples = [AlignmentSample(index: index, deviceToENU: attitude, star: star)]
             alignmentError = nil
@@ -709,7 +757,7 @@ final class AppModel {
     /// Horizontal drag in manual mode moves the map (`moveSky()`); in demo mode
     /// the drag moves the virtual telescope instead.
     func drag(dx: Double, dy: Double, size: CGSize) {
-        let proj = Projection(fovDegrees: fov, width: size.width, height: size.height)
+        let proj = projection(width: size.width, height: size.height)
         let fovLR = proj.fovLR
         let fovTD = asin(proj.limY) * 2 * rad2deg
         if motion.isDemo {
@@ -722,7 +770,13 @@ final class AppModel {
 
     // MARK: Field of view
 
+    static let cameraZoomValues: [Double] = [1, 2, 3, 5, 10]
+
     func zoomOut() {
+        if cameraView {
+            camera.zoom = Self.cameraZoomValues.last { $0 < camera.zoom - 0.01 } ?? 1
+            return
+        }
         let v = Self.fovValues
         for i in 0..<(v.count - 1) where fov == v[i] || (v[i] < fov && fov < v[i + 1]) {
             fov = v[i + 1]
@@ -731,6 +785,10 @@ final class AppModel {
     }
 
     func zoomIn() {
+        if cameraView {
+            camera.zoom = Self.cameraZoomValues.first { $0 > camera.zoom + 0.01 && $0 <= camera.maxZoom } ?? camera.maxZoom
+            return
+        }
         let v = Self.fovValues
         for i in stride(from: v.count - 1, to: 0, by: -1) where fov == v[i] || (v[i - 1] < fov && fov < v[i]) {
             fov = v[i - 1]
@@ -738,8 +796,15 @@ final class AppModel {
         }
     }
 
+    /// What a pinch starts from: the field of view, or the camera's zoom.
+    var pinchStart: Double { cameraView ? camera.zoom : fov }
+
     func pinch(startFOV: Double, scale: Double) {
         guard pinchZoom, scale > 0 else { return }
+        if cameraView {
+            camera.zoom = startFOV * scale
+            return
+        }
         let f = 2 * atan(tan(startFOV * deg2rad / 2) / scale) * rad2deg
         fov = max(Self.fovValues.first!, min(Self.fovValues.last!, f.rounded()))
     }

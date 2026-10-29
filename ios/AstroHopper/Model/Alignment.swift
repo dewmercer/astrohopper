@@ -35,7 +35,9 @@ enum Alignment {
         let dAZ = atan2(cross(trH, fwH).z, dot(trH, fwH))
         let dAlt = asin(max(-1, min(1, tr.z))) - asin(max(-1, min(1, fw.z)))
         let dazMat = Mat3(r0: Vec3(cos(dAZ), sin(dAZ), 0), r1: Vec3(-sin(dAZ), cos(dAZ), 0), r2: Vec3(0, 0, 1))
-        let daltMat = Mat3.rotation(axis: cam.left, angle: -dAlt)
+        // the horizontal axis across the view (the map's `left`; the camera
+        // view's left edge can be tilted)
+        let daltMat = Mat3.rotation(axis: Vec3(-fwH.y, fwH.x, 0), angle: -dAlt)
         return dazMat * daltMat
     }
 
@@ -78,7 +80,9 @@ enum Alignment {
 
     /// Least-squares pointing model for two or more stars (Gauss-Newton).
     /// `axis` is the telescope's nominal direction in the phone's
-    /// coordinates (see `AppModel.phoneAngle`); the fit refines it.
+    /// coordinates: from its top edge toward its back by the phone angle
+    /// (see `AppModel.phoneAngle`), or out of its back in camera view. The
+    /// fit refines it.
     static func fit(_ samples: [AlignmentSample], axis: Vec3 = Vec3(0, 1, 0)) -> PointingModel {
         guard let first = samples.first else { return PointingModel(tubeAxis: axis) }
         let f = first.deviceToENU * axis

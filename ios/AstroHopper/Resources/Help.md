@@ -39,6 +39,14 @@ Tap **Dismiss** to hide a warning.
 
 AstroHopper corrects for atmospheric refraction, which makes objects near the horizon appear up to half a degree higher than their true position, so alignment and GoTo stay accurate low in the sky.
 
+### Camera View
+
+Tap the camera button on the right of the map to see the camera image with the map drawn over it. Crosshairs mark the center. In camera view, the direction the **camera** looks (out of the back of the phone) is where the telescope points, so mount the phone with the camera looking along the tube, like a finder. The phone angle setting doesn't apply in camera view. The overlay uses the camera's own field of view, so stars on the map sit on the real stars. Map stars are drawn as rings, so the real star shows inside.
+
+To align, center a star in the crosshairs, tap it on the map, then tap **Aligned**. An alignment made with the camera off still roughly fits with it on (and the other way round), but the card suggests aligning again.
+
+The zoom buttons and pinching zoom the camera. Below the map, **Auto** lets the camera set its own exposure; to see faint stars, drag the slider toward the bright sun instead. It lengthens the exposure (up to half a second, so the image updates more slowly), then raises the ISO, then brightens the image digitally. Focus is fixed at infinity. In night mode, the image is shown in red only. The camera image is only shown on screen; it is never saved or sent anywhere.
+
 ### Finder and Eyepiece Circles
 
 In Settings › Field of View Circles, turn on a circle for your finder (its field of view in degrees) or your eyepiece (from the telescope and eyepiece focal lengths and the eyepiece's apparent field). The circles are drawn around the center of the map. When the target enters one, the phone taps — lightly for the finder, firmly for the eyepiece — and the card shows "In Finder" or "In Eyepiece".

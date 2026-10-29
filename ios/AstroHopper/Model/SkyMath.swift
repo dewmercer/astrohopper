@@ -140,6 +140,24 @@ struct CameraRays {
         self.fwd = fwd
     }
 
+    /// The view through the phone's back camera: it looks out of the back
+    /// of the phone (or along the fitted camera axis), with the screen's
+    /// top and right edges as up and right, like the camera image.
+    init(cameraAttitude m: Mat3, alignment: PointingModel?) {
+        var fwd = normalize(m * (alignment?.tubeAxis ?? Vec3(0, 0, -1)))
+        var top = m * Vec3(0, 1, 0)
+        top = normalize(top - fwd * dot(top, fwd))
+        var left = cross(top, fwd)
+        if let a = alignment?.world {
+            top = a * top
+            left = a * left
+            fwd = a * fwd
+        }
+        self.top = top
+        self.left = left
+        self.fwd = fwd
+    }
+
     /// Altitude and azimuth (degrees) of the view direction.
     var altAz: (alt: Double, az: Double) {
         let alt = asin(max(-1, min(1, fwd.z))) * rad2deg
@@ -185,6 +203,25 @@ enum Sky {
 struct Projection {
     var limX: Double
     var limY: Double
+    /// Rectilinear (gnomonic), like a camera lens, instead of the map's
+    /// orthographic projection.
+    var rectilinear = false
+
+    /// The camera's view: `fieldOfView` across its long side, `aspect` its
+    /// short side over its long side, shown filling a portrait screen.
+    init(cameraFieldOfView fieldOfView: Double, aspect: Double, zoom: Double, width: Double, height: Double) {
+        let tanLong = tan(fieldOfView * deg2rad / 2) / max(zoom, 1)
+        let ratio = width / height
+        if ratio < aspect {
+            // the image's long side fills the height; its sides are cropped
+            limY = tanLong
+            limX = tanLong * ratio
+        } else {
+            limX = tanLong * aspect
+            limY = limX / ratio
+        }
+        rectilinear = true
+    }
 
     init(fovDegrees: Double, width: Double, height: Double) {
         let ratio = width / height
@@ -200,14 +237,27 @@ struct Projection {
         limY = sin(td * deg2rad / 2)
     }
 
-    var fovLR: Double { asin(limX) * 2 * rad2deg }
+    var fovLR: Double { (rectilinear ? atan(limX) : asin(limX)) * 2 * rad2deg }
+
+    /// How far from the center a point this many degrees off axis is drawn,
+    /// in the units of `limX` and `limY`.
+    func offset(degrees: Double) -> Double {
+        rectilinear ? tan(min(degrees, 89) * deg2rad) : sin(degrees * deg2rad)
+    }
 
     func project(_ xyz: Vec3, inFOV: Bool = true) -> (x: Double, y: Double)? {
-        if xyz.z <= 0 { return nil }
-        if inFOV {
-            if xyz.x < -limX || xyz.x > limX { return nil }
-            if xyz.y < -limY || xyz.y > limY { return nil }
+        var x = xyz.x, y = xyz.y
+        if rectilinear {
+            guard xyz.z > 0.05 else { return nil }
+            x /= xyz.z
+            y /= xyz.z
+        } else if xyz.z <= 0 {
+            return nil
         }
-        return ((xyz.x + limX) / (limX * 2), 1 - (xyz.y + limY) / (limY * 2))
+        if inFOV {
+            if x < -limX || x > limX { return nil }
+            if y < -limY || y > limY { return nil }
+        }
+        return ((x + limX) / (limX * 2), 1 - (y + limY) / (limY * 2))
     }
 }

@@ -1301,3 +1301,98 @@ struct NightButtonTests {
         #expect(!model.nightMode)
     }
 }
+
+struct CameraViewTests {
+    @Test func cameraProjectionMatchesTheLens() throws {
+        // a portrait screen narrower than the 16:9 image: the image's long side fills the height
+        let proj = Projection(cameraFieldOfView: 60, aspect: 9.0 / 16, zoom: 1, width: 390, height: 844)
+        let center = try #require(proj.project(Vec3(0, 0, 1)))
+        #expect(abs(center.x - 0.5) < 1e-12 && abs(center.y - 0.5) < 1e-12)
+        let edge = 30 * deg2rad
+        let top = try #require(proj.project(Vec3(0, sin(edge) * 0.999, cos(edge)), inFOV: false))
+        #expect(abs(top.y) < 0.002)  // a point 30° up is at the top edge
+        #expect(abs(proj.offset(degrees: 10) - tan(10 * deg2rad)) < 1e-12)
+        // zooming in narrows the view
+        let zoomed = Projection(cameraFieldOfView: 60, aspect: 9.0 / 16, zoom: 2, width: 390, height: 844)
+        #expect(abs(zoomed.limY - tan(30 * deg2rad) / 2) < 1e-12)
+    }
+
+    @Test func cameraLooksOutOfTheBack() {
+        let rays = CameraRays(cameraAttitude: .identity, alignment: nil)
+        #expect(length(rays.fwd - Vec3(0, 0, -1)) < 1e-12)
+        #expect(length(rays.top - Vec3(0, 1, 0)) < 1e-12)
+        #expect(length(rays.left - Vec3(-1, 0, 0)) < 1e-12)
+    }
+
+    @Test func oneStarAlignmentCentersTheStarEvenWithThePhoneRolled() {
+        let attitude = Mat3.rotation(axis: Vec3(1, 0, 0), angle: 1.1) * Mat3.rotation(axis: Vec3(0, 0, 1), angle: 0.4)
+            * Mat3.rotation(axis: Vec3(0, 0, -1), angle: 0.7)  // rolled around the camera axis
+        let star = normalize(Vec3(0.4, 0.7, 0.6))
+        let cam = CameraRays(cameraAttitude: attitude, alignment: nil)
+        let model = PointingModel(world: Alignment.oneStar(camera: cam, star: star), tubeAxis: Vec3(0, 0, -1))
+        #expect(length(model.direction(deviceToENU: attitude) - star) < 1e-9)
+    }
+
+    @Test func multiStarFitFindsTheCameraAxis() {
+        let truth = PointingModel(world: Mat3.rotZ(degrees: 3), tubeAxis: normalize(Vec3(0.02, -0.015, -1)))
+        let attitudes = [
+            Mat3.rotation(axis: Vec3(1, 0, 0), angle: 1.2),
+            Mat3.rotZ(degrees: 100) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 0.9),
+            Mat3.rotZ(degrees: 220) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 1.4),
+        ]
+        let samples = attitudes.enumerated().map { i, a in
+            AlignmentSample(index: i, deviceToENU: a, star: truth.direction(deviceToENU: a))
+        }
+        let fit = Alignment.fit(samples, axis: Vec3(0, 0, -1))
+        #expect(Alignment.rmsError(fit, samples) < 0.01)
+        let probe = Mat3.rotZ(degrees: 300) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 1.0)
+        let error = acos(min(1, dot(fit.direction(deviceToENU: probe), truth.direction(deviceToENU: probe)))) * rad2deg
+        #expect(error < 0.05)
+    }
+
+    @Test func sensitivityRunsFromDarkToBrightest() {
+        let range = CameraController.ExposureRange(minISO: 32, maxISO: 3200, minDuration: 1e-5, maxDuration: 1)
+        let dark = CameraController.exposure(for: 0, range: range)
+        #expect(abs(dark.duration - 1.0 / 60) < 1e-9 && dark.iso == 32 && dark.digitalGain == 0)
+        let bright = CameraController.exposure(for: 1, range: range)
+        #expect(bright.duration == CameraController.longestExposure && bright.iso == 3200)
+        #expect(abs(bright.digitalGain - CameraController.digitalStops) < 1e-9)
+        var last = 0.0
+        for s in stride(from: 0.0, through: 1, by: 0.05) {
+            let e = CameraController.exposure(for: s, range: range)
+            let total = e.duration * e.iso * pow(2, e.digitalGain)
+            #expect(total >= last * 0.999)
+            last = total
+        }
+    }
+}
+
+@MainActor
+struct CameraAlignmentTests {
+    @Test func alignmentRemembersWhichAxisItUsed() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        defer { model.cameraView = false }
+        let sirius = try #require(model.catalog.find("Sirius"))
+        let savedAngle = model.phoneAngle
+        defer { model.phoneAngle = savedAngle }
+        model.phoneAngle = 45  // the camera's axis doesn't depend on the phone angle
+        model.cameraView = true
+        #expect(model.pointingAxis == Vec3(0, 0, -1))
+        model.align()
+        model.selectAlign(sirius)
+        #expect(model.alignedWithCamera)
+        // aligned exactly along the camera's axis
+        let star = model.skyENU(sirius, Date())
+        #expect(acos(min(1, dot(model.cameraRays().fwd, star))) * rad2deg < 0.5)
+        #expect(model.alignmentWarning() == nil)
+
+        model.cameraView = false
+        #expect(model.alignmentWarning()?.contains("camera on") == true)
+
+        // switching the camera in the middle of an alignment ends it
+        model.align()
+        #expect(model.selectMode == .align)
+        model.cameraView = true
+        #expect(model.selectMode == .target)
+    }
+}

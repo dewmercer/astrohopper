@@ -12,6 +12,10 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
+            if model.cameraView {
+                CameraPreview(layer: model.camera.layer)
+                    .ignoresSafeArea()
+            }
             SkyMapView()
                 .ignoresSafeArea()
             VStack(spacing: 12) {
@@ -20,9 +24,13 @@ struct ContentView: View {
                 HStack(alignment: .bottom) {
                     Spacer()
                     VStack(spacing: 10) {
+                        CameraButton()
                         NightLockButton()
                         ZoomControl()
                     }
+                }
+                if model.cameraView {
+                    CameraControls()
                 }
                 if model.selectMode == .confirm {
                     ConfirmAlignCard()
@@ -66,14 +74,18 @@ struct ContentView: View {
             showOnboarding = model.showTutorial
             UIApplication.shared.isIdleTimerDisabled = true
             if model.nightLocked { ScreenBrightness.dim() }
+            model.camera.nightTint = model.nightMode
         }
+        .onChange(of: model.nightMode) { _, night in model.camera.nightTint = night }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 model.motion.start(trueNorth: model.location.authorized)
                 UIApplication.shared.isIdleTimerDisabled = true
                 if model.nightLocked { ScreenBrightness.dim() }
+                if model.cameraView { model.camera.start() }
             } else if phase == .background {
                 model.motion.stop()
+                model.camera.stop()
                 ScreenBrightness.restore()
                 // the limit and meridian checks can't run in the background
                 let app = UIApplication.shared
@@ -138,7 +150,7 @@ private struct SkyMapView: View {
             )
             .simultaneousGesture(
                 MagnifyGesture().onChanged { value in
-                    if pinchStartFOV == nil { pinchStartFOV = model.fov }
+                    if pinchStartFOV == nil { pinchStartFOV = model.pinchStart }
                     model.pinch(startFOV: pinchStartFOV!, scale: value.magnification)
                 }.onEnded { _ in pinchStartFOV = nil }
             )
@@ -257,10 +269,17 @@ private struct ZoomControl: View {
                 Image(systemName: "plus").frame(width: 44, height: 44)
             }
             .accessibilityLabel("Zoom In")
-            Text("\(Int(model.fov))°")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(theme.secondary)
-                .accessibilityLabel("Field of view \(Int(model.fov)) degrees")
+            Group {
+                if model.cameraView {
+                    Text("\(model.camera.zoom.formatted(.number.precision(.fractionLength(0...1))))×")
+                        .accessibilityLabel("Camera zoom \(model.camera.zoom.formatted(.number.precision(.fractionLength(0...1))))")
+                } else {
+                    Text("\(Int(model.fov))°")
+                        .accessibilityLabel("Field of view \(Int(model.fov)) degrees")
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(theme.secondary)
             Button { model.zoomOut() } label: {
                 Image(systemName: "minus").frame(width: 44, height: 44)
             }
@@ -777,5 +796,97 @@ enum ScreenBrightness {
         guard let value = saved, let screen else { return }
         screen.brightness = value
         saved = nil
+    }
+}
+
+// MARK: Camera view
+
+private struct CameraButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button {
+            model.cameraView.toggle()
+        } label: {
+            Image(systemName: model.cameraView ? "camera.fill" : "camera")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
+        .floatingBackground(theme, in: Circle())
+        .accessibilityLabel("Camera View")
+        .accessibilityValue(model.cameraView ? "On" : "Off")
+        .accessibilityHint("Shows the camera image behind the map, with crosshairs in the center")
+    }
+}
+
+/// Exposure controls for the camera image, or why there is no image.
+private struct CameraControls: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        @Bindable var camera = model.camera
+        HStack(spacing: 12) {
+            switch camera.status {
+            case .denied:
+                Label("Allow camera access for AstroHopper in the iPhone's Settings.", systemImage: "camera.badge.ellipsis")
+                    .font(.footnote)
+            case .unavailable:
+                Label("No camera is available.", systemImage: "video.slash")
+                    .font(.footnote)
+            default:
+                Button {
+                    camera.autoExposure.toggle()
+                } label: {
+                    Text("Auto")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(camera.autoExposure ? theme.accent.opacity(0.3) : .clear, in: Capsule())
+                        .overlay(Capsule().stroke(theme.accent.opacity(0.6), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Automatic exposure")
+                .accessibilityValue(camera.autoExposure ? "On" : "Off")
+                Image(systemName: "sun.min")
+                    .foregroundStyle(theme.secondary)
+                Slider(value: $camera.sensitivity, in: 0...1) { editing in
+                    if editing { camera.autoExposure = false }
+                }
+                .accessibilityLabel("Camera sensitivity")
+                .opacity(camera.autoExposure ? 0.5 : 1)
+                Image(systemName: "sun.max.fill")
+                    .foregroundStyle(theme.secondary)
+            }
+        }
+        .foregroundStyle(theme.accent)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .floatingBackground(theme, in: Capsule())
+    }
+}
+
+/// Shows the camera's frames, which are drawn into a layer.
+private struct CameraPreview: UIViewRepresentable {
+    let layer: CALayer
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView()
+        view.backgroundColor = .black
+        view.layer.addSublayer(layer)
+        return view
+    }
+
+    func updateUIView(_ view: HostView, context: Context) {}
+
+    final class HostView: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.sublayers?.forEach { $0.frame = bounds }
+            CATransaction.commit()
+        }
     }
 }
