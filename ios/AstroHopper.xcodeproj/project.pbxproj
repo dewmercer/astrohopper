@@ -60,6 +60,10 @@
 		59224B92D69DBAFB7FFD1732 /* Parsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parsing.swift; sourceTree = "<group>"; };
 		5DBB3306D4B0D866A66F75B4 /* TelescopeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelescopeController.swift; sourceTree = "<group>"; };
 		68D6E17F0DED3B341E4964AB /* LogViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogViews.swift; sourceTree = "<group>"; };
+		7695425A3093DDD100518DFA /* CLAUDE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CLAUDE.md; sourceTree = "<group>"; };
+		7695425B3093DDD100518DFA /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
+		7695425C3093DDD100518DFA /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		7695425D3093DDD100518DFA /* generate_data.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = generate_data.py; sourceTree = "<group>"; };
 		7A6FCEE9DA51CA963957106F /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		7AE4A7D71B2742E7A46BE501 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		8A46549D52344609FC852876 /* AstroHopperTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AstroHopperTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -127,6 +131,14 @@
 			path = AstroHopperTests;
 			sourceTree = "<group>";
 		};
+		7695425E3093DDD100518DFA /* Tools */ = {
+			isa = PBXGroup;
+			children = (
+				7695425D3093DDD100518DFA /* generate_data.py */,
+			);
+			path = Tools;
+			sourceTree = "<group>";
+		};
 		8BD2B0FE3F3579F03FE8E8C9 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -147,6 +159,10 @@
 		CF5FAFCFB9ED8582A8CF57F2 = {
 			isa = PBXGroup;
 			children = (
+				7695425A3093DDD100518DFA /* CLAUDE.md */,
+				7695425B3093DDD100518DFA /* project.yml */,
+				7695425C3093DDD100518DFA /* README.md */,
+				7695425E3093DDD100518DFA /* Tools */,
 				27796B87222AF4833B1E1C1E /* AstroHopper */,
 				58593FFF085BEE5D33C7DACA /* AstroHopperTests */,
 				D5E6C348C8FB8742C71FBC87 /* Products */,
