@@ -8,6 +8,8 @@ The phone needs gyroscope and gravity sensors, and preferably a compass. AstroHo
 
 Attach the phone to the telescope so that the physical **top** of the phone points in the viewing direction. This is different from typical sky apps that simulate a camera view: in AstroHopper the screen is parallel to the viewing direction.
 
+If the phone can't sit that way, mount it at an angle and set **Settings › Alignment › Phone Angle**: the angle between the phone's top edge and the telescope, measured toward the back of the phone. It goes from 0°, when the top edge points along the tube, to 90°, when the back of the phone faces where the telescope points (the screen faces you). Changing the angle clears the alignment. A two- or three-star alignment corrects for a phone that is a few degrees off the angle you set.
+
 Before you attach the phone, calibrate the compass by moving it in a figure-8 pattern. Calibration significantly improves compass accuracy. If the compass still does not work properly, tap **Compass** in the toolbar to switch to manual mode.
 
 1. Point the telescope at an easily identifiable star or planet near the object you want to observe.

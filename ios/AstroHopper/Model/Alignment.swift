@@ -44,10 +44,12 @@ enum Alignment {
     /// Parameters: azimuth offset, the tube axis offsets across the phone
     /// (x) and through the screen (z), and with three or more stars a tilt
     /// of the reference frame around east and north. All in radians.
-    private static func model(_ p: [Double]) -> PointingModel {
+    private static func model(_ p: [Double], _ axis: Vec3) -> PointingModel {
         let az = rot(Vec3(0, 0, 1), p[0])
         let tilt = p.count > 3 ? rot(Vec3(1, 0, 0), p[3]) * rot(Vec3(0, 1, 0), p[4]) : .identity
-        return PointingModel(world: az * tilt, tubeAxis: normalize(Vec3(p[1], 1, p[2])))
+        // offsets across the phone, and perpendicular to that and to the nominal axis
+        let other = cross(Vec3(1, 0, 0), axis)
+        return PointingModel(world: az * tilt, tubeAxis: normalize(axis + Vec3(p[1], 0, 0) + other * p[2]))
     }
 
     private static func rot(_ axis: Vec3, _ angle: Double) -> Mat3 {
@@ -63,8 +65,8 @@ enum Alignment {
     /// (for example two at the same altitude) can't produce a wild model.
     private static let prior = 0.02
 
-    private static func residuals(_ p: [Double], _ samples: [AlignmentSample]) -> [Double] {
-        let m = model(p)
+    private static func residuals(_ p: [Double], _ samples: [AlignmentSample], _ axis: Vec3) -> [Double] {
+        let m = model(p, axis)
         var r: [Double] = []
         for s in samples {
             let d = m.direction(deviceToENU: s.deviceToENU) - s.star
@@ -75,20 +77,22 @@ enum Alignment {
     }
 
     /// Least-squares pointing model for two or more stars (Gauss-Newton).
-    static func fit(_ samples: [AlignmentSample]) -> PointingModel {
-        guard let first = samples.first else { return PointingModel() }
-        let f = first.deviceToENU * Vec3(0, 1, 0)
+    /// `axis` is the telescope's nominal direction in the phone's
+    /// coordinates (see `AppModel.phoneAngle`); the fit refines it.
+    static func fit(_ samples: [AlignmentSample], axis: Vec3 = Vec3(0, 1, 0)) -> PointingModel {
+        guard let first = samples.first else { return PointingModel(tubeAxis: axis) }
+        let f = first.deviceToENU * axis
         let fH = Vec3(f.x, f.y, 0), tH = Vec3(first.star.x, first.star.y, 0)
         var p = [Double](repeating: 0, count: samples.count >= 3 ? 5 : 3)
         p[0] = atan2(cross(fH, tH).z, dot(fH, tH))
         let n = p.count
         for _ in 0..<30 {
-            let r = residuals(p, samples)
+            let r = residuals(p, samples, axis)
             var jac = [[Double]](repeating: [], count: n)
             for j in 0..<n {
                 var q = p
                 q[j] += 1e-7
-                jac[j] = zip(residuals(q, samples), r).map { ($0 - $1) / 1e-7 }
+                jac[j] = zip(residuals(q, samples, axis), r).map { ($0 - $1) / 1e-7 }
             }
             // normal equations (JᵀJ) δ = -Jᵀr
             var a = [[Double]](repeating: [Double](repeating: 0, count: n + 1), count: n)
@@ -101,7 +105,7 @@ enum Alignment {
             for i in 0..<n { p[i] += delta[i] }
             if delta.map(abs).max() ?? 0 < 1e-10 { break }
         }
-        return model(p)
+        return model(p, axis)
     }
 
     /// Gaussian elimination with partial pivoting on an augmented matrix.

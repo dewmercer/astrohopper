@@ -135,6 +135,9 @@ struct SettingsView: View {
                     LabeledContent("Alignment Stars") {
                         Text(alignmentDescription).foregroundStyle(theme.secondary)
                     }
+                    ValueStepper(title: "Phone Angle", value: phoneAngleText,
+                                 decrement: { model.phoneAngle = max(0, model.phoneAngle - 5) },
+                                 increment: { model.phoneAngle = min(90, model.phoneAngle + 5) })
                     Toggle("Align on Deep-Sky Objects", isOn: $model.alignOnDSO)
                     Button("Reset Alignment and Target", role: .destructive) { confirmReset = true }
                         .confirmationDialog("Reset alignment and clear the target?", isPresented: $confirmReset,
@@ -145,8 +148,11 @@ struct SettingsView: View {
                     Text("Alignment")
                 } footer: {
                     Text("""
-                    With 2 or 3 stars, AstroHopper also corrects for a phone that isn't exactly parallel \
-                    to the tube, so it stays accurate across the sky. After each star it suggests the next one; \
+                    Phone angle is the angle between the phone's top edge and the telescope, measured toward \
+                    the back of the phone: 0° when the top edge points along the tube, 90° when the back of the \
+                    phone faces where the telescope points. Changing it clears the alignment. With 2 or 3 stars, AstroHopper also \
+                    corrects for a phone that is a little off that angle, so it stays accurate across the \
+                    sky. After each star it suggests the next one; \
                     tap Done to stop early. Aligning on a large object such as an open cluster is less precise, \
                     because its center is hard to pinpoint.
                     """)
@@ -258,6 +264,11 @@ struct SettingsView: View {
         let scope = model.telescope
         guard scope.enabled else { return "Off" }
         return scope.isConnected ? "Connected" : "Not Connected"
+    }
+
+    private var phoneAngleText: String {
+        let a = Int(model.phoneAngle)
+        return a == 0 ? "0° (Parallel)" : "\(a)°"
     }
 
     private var alignmentDescription: String {

@@ -86,6 +86,33 @@ final class AppModel {
         }
     }
 
+    /// Angle between the phone's top edge and the telescope, in degrees,
+    /// toward the back of the phone: 0 with the top edge along the tube, 90
+    /// with the back of the phone facing where the telescope points; never
+    /// outside that range. Changing it clears the alignment, which was made
+    /// for the old angle.
+    var phoneAngle: Double {
+        didSet {
+            // assigning again runs didSet again (with @Observable), now in range
+            guard (0...90).contains(phoneAngle) else {
+                phoneAngle = min(max(phoneAngle, 0), 90)
+                return
+            }
+            defaults.set(phoneAngle, forKey: "phone_angle")
+            if phoneAngle != oldValue {
+                if waitingForAlign { cancelAlign() }
+                clearPhoneAlignment()
+            }
+        }
+    }
+
+    /// The telescope's direction in the phone's coordinates (x right, y
+    /// toward the top edge, z out of the screen), before alignment.
+    var pointingAxis: Vec3 {
+        let a = phoneAngle * deg2rad
+        return Vec3(0, cos(a), -sin(a))
+    }
+
     /// Stars per alignment: 1 is the web app's single-star alignment.
     var alignStarsRequired: Int { didSet { defaults.set(alignStarsRequired, forKey: "align_stars") } }
     var finderCircle: Bool { didSet { defaults.set(finderCircle, forKey: "finder_circle") } }
@@ -169,6 +196,7 @@ final class AppModel {
         showTutorial = d.string(forKey: "qs_hide_v2") != "1"
         wikiMode = WikiMode(rawValue: d.string(forKey: "opt_wiki_info_opt") ?? "") ?? .dayOnly
         alignStarsRequired = min(3, max(1, d.object(forKey: "align_stars") as? Int ?? 1))
+        phoneAngle = min(max(d.object(forKey: "phone_angle") as? Double ?? 0, 0), 90)
         // limits set on the telescope screen before they became general settings
         let oldMax = d.object(forKey: "scope_max_alt") as? Double
         minAltitude = d.object(forKey: "alt_min") as? Double ?? d.object(forKey: "scope_min_alt") as? Double
@@ -261,7 +289,7 @@ final class AppModel {
     }
 
     func cameraRays() -> CameraRays {
-        CameraRays(deviceToENU: measuredAttitude, alignment: aligned ? alignment : nil)
+        CameraRays(deviceToENU: measuredAttitude, alignment: aligned ? alignment : PointingModel(tubeAxis: pointingAxis))
     }
 
     /// Device-to-ENU attitude from the sensors, before alignment corrections.
@@ -517,6 +545,21 @@ final class AppModel {
 
     var alignObject: SkyObject? { alignIndex.map { catalog[$0] } }
 
+    /// Forgets the phone's alignment, keeping the target and the mount's.
+    private func clearPhoneAlignment() {
+        if aligned && !useCompass {
+            // keep the bearing in manual mode, as `align()` does
+            alphaUserOffset = motion.gyroAlpha + alphaDiff - baseAlpha
+        }
+        alignment = PointingModel(tubeAxis: pointingAxis)
+        alignSamples = []
+        alignmentError = nil
+        suggestedAlignIndex = nil
+        alignIndex = nil
+        previousAlignment = nil
+        setAligned(false)
+    }
+
     /// Port of `resetAll()`.
     func resetAll() {
         telescope.resetAlignment()
@@ -594,15 +637,15 @@ final class AppModel {
         let base = useCompass ? (r.compassAlpha ?? 0) : 0
         let attitude = Mat3.rotZ(degrees: aligned ? r.gyroAlpha + alphaDiff : base + alphaUserOffset) * r.tilt
         if alignSamples.isEmpty || !aligned {
-            let cam = CameraRays(deviceToENU: attitude, alignment: nil)
-            alignment = PointingModel(world: Alignment.oneStar(camera: cam, star: star))
+            let cam = CameraRays(deviceToENU: attitude, alignment: PointingModel(tubeAxis: pointingAxis))
+            alignment = PointingModel(world: Alignment.oneStar(camera: cam, star: star), tubeAxis: pointingAxis)
             alphaDiff = (base + alphaUserOffset) - r.gyroAlpha
             alignSamples = [AlignmentSample(index: index, deviceToENU: attitude, star: star)]
             alignmentError = nil
         } else {
             // the gyroscope frame from the first star is kept, so all samples agree
             alignSamples.append(AlignmentSample(index: index, deviceToENU: attitude, star: star))
-            alignment = Alignment.fit(alignSamples)
+            alignment = Alignment.fit(alignSamples, axis: pointingAxis)
             alignmentError = Alignment.rmsError(alignment, alignSamples)
         }
         // each confirmed star also aligns a connected mount

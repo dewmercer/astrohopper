@@ -1220,3 +1220,57 @@ extension TelescopeSessionTests {
         #expect(scope.activity == .idle)
     }
 }
+
+@MainActor
+struct PhoneAngleTests {
+    @Test func theAngleTiltsThePointingTowardTheBack() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = model.phoneAngle
+        defer { model.phoneAngle = saved }
+        model.phoneAngle = 0
+        let straight = model.cameraRays().fwd
+        model.phoneAngle = 45
+        #expect(length(model.pointingAxis - Vec3(0, cos(45 * deg2rad), -sin(45 * deg2rad))) < 1e-12)
+        let tilted = model.cameraRays().fwd
+        #expect(abs(acos(min(1, dot(straight, tilted))) * rad2deg - 45) < 1e-6)
+    }
+
+    @Test func alignmentAtAnAngleCentersTheStarAndIsClearedByAChange() throws {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = (model.phoneAngle, model.alignStarsRequired)
+        defer { (model.phoneAngle, model.alignStarsRequired) = saved }
+        model.alignStarsRequired = 1
+        model.phoneAngle = 45
+        let sirius = try #require(model.catalog.find("Sirius"))
+        model.align()
+        model.selectAlign(sirius)
+        #expect(model.aligned)
+        #expect(acos(min(1, dot(model.cameraRays().fwd, model.skyENU(sirius, Date())))) * rad2deg < 0.5)
+        model.phoneAngle = 90
+        #expect(!model.aligned && model.alignSamples.isEmpty)
+        model.phoneAngle = -20
+        #expect(model.phoneAngle == 0)
+        model.phoneAngle = 120
+        #expect(model.phoneAngle == 90)
+    }
+
+    @Test func multiStarFitRefinesATiltedAxis() {
+        let nominal = Vec3(0, cos(45 * deg2rad), -sin(45 * deg2rad))
+        // really mounted at 47°, and a degree off sideways
+        let truth = PointingModel(world: Mat3.rotZ(degrees: -4),
+                                  tubeAxis: normalize(Vec3(0.017, cos(47 * deg2rad), -sin(47 * deg2rad))))
+        let attitudes = [
+            Mat3.rotation(axis: Vec3(1, 0, 0), angle: 0.3),
+            Mat3.rotZ(degrees: 110) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 0.6),
+            Mat3.rotZ(degrees: 230) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 0.1),
+        ]
+        let samples = attitudes.enumerated().map { i, a in
+            AlignmentSample(index: i, deviceToENU: a, star: truth.direction(deviceToENU: a))
+        }
+        let fit = Alignment.fit(samples, axis: nominal)
+        #expect(Alignment.rmsError(fit, samples) < 0.01)
+        let probe = Mat3.rotZ(degrees: 300) * Mat3.rotation(axis: Vec3(1, 0, 0), angle: 0.4)
+        let error = acos(min(1, dot(fit.direction(deviceToENU: probe), truth.direction(deviceToENU: probe)))) * rad2deg
+        #expect(error < 0.05)
+    }
+}
