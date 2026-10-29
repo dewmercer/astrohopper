@@ -101,7 +101,7 @@ The toolbar at the bottom has:
 
 When an object is selected, a card shows its name, type, magnitude, size and other names, and how far to move the telescope. Below that, it shows when the object sets (or crosses your altitude limits) and when it is highest. With a watch list selected, `‹` and `›` on the card step through the list, which also shows how many of its objects you've observed. Tap `✕` to clear the target.
 
-The moon button above the zoom control turns on the **night vision lock**: night mode, with the screen at minimum brightness, until you turn the lock off. Your normal brightness comes back when you leave the app.
+The moon button above the zoom control switches between day and night mode. Turn on **Night Vision Lock** in Settings › Display to protect your dark adaptation: night mode then also sets the screen to minimum brightness, and the moon (shown with a lock) can't turn it off until you turn the lock off in Settings. Your normal brightness comes back when you leave the app or leave night mode.
 
 ### Up Now
 

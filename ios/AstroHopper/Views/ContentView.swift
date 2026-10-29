@@ -65,13 +65,13 @@ struct ContentView: View {
             model.start()
             showOnboarding = model.showTutorial
             UIApplication.shared.isIdleTimerDisabled = true
-            if model.nightVisionLock { ScreenBrightness.dim() }
+            if model.nightLocked { ScreenBrightness.dim() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 model.motion.start(trueNorth: model.location.authorized)
                 UIApplication.shared.isIdleTimerDisabled = true
-                if model.nightVisionLock { ScreenBrightness.dim() }
+                if model.nightLocked { ScreenBrightness.dim() }
             } else if phase == .background {
                 model.motion.stop()
                 ScreenBrightness.restore()
@@ -84,7 +84,7 @@ struct ContentView: View {
                 }
             }
         }
-        .onChange(of: model.nightVisionLock) { _, on in
+        .onChange(of: model.nightLocked) { _, on in
             if on { ScreenBrightness.dim() } else { ScreenBrightness.restore() }
         }
         .onChange(of: model.motion.joltCount) { model.phoneWasBumped() }
@@ -739,16 +739,22 @@ private struct NightLockButton: View {
 
     var body: some View {
         Button {
-            model.nightVisionLock.toggle()
+            model.toggleNight()
         } label: {
-            Image(systemName: model.nightVisionLock ? "moon.fill" : "moon")
+            Image(systemName: model.nightMode ? "moon.fill" : "moon")
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if model.nightLocked {
+                        Image(systemName: "lock.fill").font(.system(size: 10, weight: .bold)).padding(6)
+                    }
+                }
         }
         .floatingBackground(theme, in: Circle())
-        .accessibilityLabel("Night Vision Lock")
-        .accessibilityValue(model.nightVisionLock ? "On" : "Off")
-        .accessibilityHint("Keeps the screen red and at minimum brightness")
+        .accessibilityLabel("Night Mode")
+        .accessibilityValue(model.nightLocked ? "On, locked" : model.nightMode ? "On" : "Off")
+        .accessibilityHint(model.nightLocked ? "Locked. Turn off Night Vision Lock in Settings to leave night mode."
+                           : model.nightMode ? "Turns night mode off" : "Turns night mode on")
     }
 }
 

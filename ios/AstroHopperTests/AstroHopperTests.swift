@@ -1274,3 +1274,30 @@ struct PhoneAngleTests {
         #expect(error < 0.05)
     }
 }
+
+@MainActor
+struct NightButtonTests {
+    @Test func moonButtonRespectsTheLock() {
+        let model = AppModel(log: ObservingLog(url: nil))
+        let saved = (model.nightMode, model.nightVisionLock)
+        defer { (model.nightVisionLock, model.nightMode) = (saved.1, saved.0) }
+        // unlocked: day and night in turn
+        model.nightVisionLock = false
+        model.nightMode = false
+        model.toggleNight()
+        #expect(model.nightMode && !model.nightLocked)
+        model.toggleNight()
+        #expect(!model.nightMode)
+
+        // locked: day to night, then the moon does nothing
+        model.nightVisionLock = true
+        #expect(!model.nightMode)  // the lock alone doesn't start night mode
+        model.toggleNight()
+        #expect(model.nightLocked)
+        model.toggleNight()
+        #expect(model.nightLocked)
+        model.nightVisionLock = false  // in Settings
+        model.toggleNight()
+        #expect(!model.nightMode)
+    }
+}

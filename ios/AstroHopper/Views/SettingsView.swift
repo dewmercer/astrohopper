@@ -17,7 +17,7 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Night Mode", isOn: $model.nightMode)
-                        .disabled(model.nightVisionLock)
+                        .disabled(model.nightLocked)
                     Toggle("Night Vision Lock", isOn: $model.nightVisionLock)
                     Toggle("Star Names", isOn: $model.showStarNames)
                     Toggle("Pinch to Zoom", isOn: $model.pinchZoom)
@@ -27,7 +27,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Display")
                 } footer: {
-                    Text("Night mode shows everything in red to protect your dark adaptation. Night vision lock also turns the screen to minimum brightness and keeps night mode on until you turn the lock off; the moon button on the map does the same.")
+                    Text("Night mode shows everything in red to protect your dark adaptation. The moon button on the map switches night mode on and off. With night vision lock, night mode also turns the screen to minimum brightness and stays on until you turn the lock off here.")
                 }
                 .themedRow(theme)
 

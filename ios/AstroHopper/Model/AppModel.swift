@@ -58,13 +58,22 @@ final class AppModel {
     var dsoMag: Int { didSet { defaults.set(dsoMag, forKey: "mag_dso_level_val") } }
     var fontBoost: Int { didSet { defaults.set(fontBoost, forKey: "user_fs") } }
     var nightMode: Bool { didSet { save(nightMode, "NM_checked") } }
-    /// Red display at minimum brightness that stays that way until turned off.
-    var nightVisionLock: Bool {
-        didSet {
-            defaults.set(nightVisionLock, forKey: "night_lock")
-            if nightVisionLock { nightMode = true }
+    /// The moon button: day mode to night mode, and back unless night mode
+    /// is locked.
+    func toggleNight() {
+        if !nightMode {
+            nightMode = true
+        } else if !nightVisionLock {
+            nightMode = false
         }
     }
+
+    /// While night mode is on, keeps it on (the moon button can't turn it
+    /// off) with the screen at minimum brightness.
+    var nightVisionLock: Bool { didSet { defaults.set(nightVisionLock, forKey: "night_lock") } }
+
+    /// Night mode is on and locked.
+    var nightLocked: Bool { nightMode && nightVisionLock }
     var alignOnDSO: Bool { didSet { save(alignOnDSO, "align_dso_checked") } }
     var showStarNames: Bool { didSet { save(showStarNames, "show_star_names_checked") } }
     var pinchZoom: Bool { didSet { save(pinchZoom, "pinch_zoom") } }
