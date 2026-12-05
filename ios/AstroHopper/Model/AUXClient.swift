@@ -21,7 +21,7 @@ enum TelescopeError: LocalizedError, Equatable {
         case .aboveLimit: "That object is above the telescope's maximum altitude."
         case .pathAboveLimit: "The slew would pass above the telescope's maximum altitude."
         case .nearLimit: "Point the telescope at least 4° inside the altitude limits first."
-        case .meridianFlip: "That object is across the meridian, and the mount would need a meridian flip. Slew to it with the hand controller, then use AstroHopper again."
+        case .meridianFlip: "That object is across the meridian, and the mount would need a meridian flip. Slew to it with the hand controller, then use Astro Hopper again."
         case .notAligned: "Align the telescope first."
         }
     }

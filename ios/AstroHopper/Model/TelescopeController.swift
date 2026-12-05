@@ -4,7 +4,7 @@ import Observation
 
 /// Optional control of a Celestron mount through a SkyPortal WiFi module.
 ///
-/// The mount is aligned by AstroHopper itself: each time the user confirms
+/// The mount is aligned by Astro Hopper itself: each time the user confirms
 /// an alignment star, the encoder readings are stored with the star's true
 /// position and fitted like the phone's alignment. Goto then converts the
 /// target into encoder positions, slews fast and then precisely, and keeps
@@ -498,8 +498,8 @@ final class TelescopeController {
         targetName = nil
         await halt()
         lastError = was == .tracking
-            ? "Tracking stopped because AstroHopper left the screen."
-            : "The telescope was stopped because AstroHopper left the screen."
+            ? "Tracking stopped because Astro Hopper left the screen."
+            : "The telescope was stopped because Astro Hopper left the screen."
     }
 
     /// For checking motor directions: runs one axis in its positive

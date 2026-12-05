@@ -27,7 +27,7 @@ struct TelescopeSettingsView: View {
                 } footer: {
                     Text(scope.mountType == .altAz
                          ? "For fork and single-arm mounts such as the NexStar SE, SLT, Evolution and CPC."
-                         : "For mounts such as the AVX, CGEM and CGX, or a fork on a wedge. Use 2 or 3 alignment stars so AstroHopper can learn which way each axis turns.")
+                         : "For mounts such as the AVX, CGEM and CGX, or a fork on a wedge. Use 2 or 3 alignment stars so Astro Hopper can learn which way each axis turns.")
                 }
                 .themedRow(theme)
 

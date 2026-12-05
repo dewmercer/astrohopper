@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-AstroHopper for iOS: a native SwiftUI app for star-hopping with a phone strapped to a telescope. It works like digital setting circles, using the phone's gyroscope, gravity and compass sensors. It can optionally drive a Celestron mount through a SkyPortal WiFi module. It began as a port of the web app in the repository root; new work goes into the iOS app only.
+Astro Hopper (the iOS app; "AstroHopper" in code, bundle IDs and folders) is a native SwiftUI app for star-hopping with a phone strapped to a telescope. It works like digital setting circles, using the phone's gyroscope, gravity and compass sensors. It can optionally drive a Celestron mount through a SkyPortal WiFi module. It began as a port of the web app in the repository root; new work goes into the iOS app only.
 
 The app must work fully offline and must never contact external services. The only allowed network use is the telescope's WiFi module on the local network and the Wikipedia pages the user opens. Camera frames and the observing log stay on the device.
 
@@ -40,6 +40,7 @@ xcodebuild -project AstroHopper.xcodeproj -scheme AstroHopper \
   - `TelescopeController` handles connection, goto, tracking, the slew pad and the safety checks. These checks are altitude limits (including the predicted path), meridian flips, stopping when the app goes to the background, and per-axis reversal applied at the AUX boundary.
 - **`Model/Observing.swift`:** refraction, rise/set and limit-crossing times (`Visibility`), and the on-device `ObservingLog`.
 - **`Model/CameraController.swift`:** the capture session runs on its own queue. Frames go through Core Image for the night tint and digital gain, and are drawn into a `CALayer` behind the map.
+- **Name:** users see "Astro Hopper" (two words): `CFBundleDisplayName`, usage strings, UI text and `Help.md`. Credits to Artyom Beilis keep the original "AstroHopper", as do the web app, identifiers and paths.
 - **Docs:** `AstroHopper/Resources/Help.md` is the in-app user guide, and `README.md` covers design notes and how the app differs from the web version. Update both when behavior changes.
 
 ## Conventions and pitfalls

@@ -1,12 +1,12 @@
-# AstroHopper
+# Astro Hopper
 
-AstroHopper helps you find objects across the night sky. It lets you hop accurately from a well-known, easily identifiable star to fainter stars or deep-sky objects by measuring changes in the phone's pointing angle with its gyroscope and gravity sensors. It works like Digital Setting Circles implemented in a phone.
+Astro Hopper helps you find objects across the night sky. It lets you hop accurately from a well-known, easily identifiable star to fainter stars or deep-sky objects by measuring changes in the phone's pointing angle with its gyroscope and gravity sensors. It works like Digital Setting Circles implemented in a phone.
 
-The phone needs gyroscope and gravity sensors, and preferably a compass. AstroHopper works fully offline; only the optional Wikipedia pages need a network connection.
+The phone needs gyroscope and gravity sensors, and preferably a compass. Astro Hopper works fully offline; only the optional Wikipedia pages need a network connection.
 
 ## Operation
 
-Attach the phone to the telescope so that the physical **top** of the phone points in the viewing direction. This is different from typical sky apps that simulate a camera view: in AstroHopper the screen is parallel to the viewing direction.
+Attach the phone to the telescope so that the physical **top** of the phone points in the viewing direction. This is different from typical sky apps that simulate a camera view: in Astro Hopper the screen is parallel to the viewing direction.
 
 If the phone can't sit that way, mount it at an angle and set **Settings › Alignment › Phone Angle**: the angle between the phone's top edge and the telescope, measured toward the back of the phone. It goes from 0°, when the top edge points along the tube, to 90°, when the back of the phone faces where the telescope points (the screen faces you). Changing the angle clears the alignment. A two- or three-star alignment corrects for a phone that is a few degrees off the angle you set.
 
@@ -33,11 +33,11 @@ The target card warns when the alignment may be off:
 
 - **Far from the alignment stars.** A one-star alignment is most accurate near its star; the card says so when the target is more than 45° away (90° with two or three stars). Tap **Align on …** to align again on a bright star near the target: it's highlighted on the map, with arrows to it.
 - **The phone was bumped.** A hard knock may have shifted the phone on the tube. Check that a star is where the map shows it, or align again.
-- **The phone and the mount disagree.** With an aligned GoTo mount, AstroHopper compares where the phone and the mount say the telescope points. If they differ by more than 1.5° for a few seconds, the phone has probably moved on the tube.
+- **The phone and the mount disagree.** With an aligned GoTo mount, Astro Hopper compares where the phone and the mount say the telescope points. If they differ by more than 1.5° for a few seconds, the phone has probably moved on the tube.
 
 Tap **Dismiss** to hide a warning.
 
-AstroHopper corrects for atmospheric refraction, which makes objects near the horizon appear up to half a degree higher than their true position, so alignment and GoTo stay accurate low in the sky.
+Astro Hopper corrects for atmospheric refraction, which makes objects near the horizon appear up to half a degree higher than their true position, so alignment and GoTo stay accurate low in the sky.
 
 ### Camera View
 
@@ -58,7 +58,7 @@ Tutorial videos:
 
 ## Telescope Control (GoTo)
 
-If your Celestron mount has a SkyPortal WiFi module, AstroHopper can slew it to the object you select and track it. Turn it on in Settings › Telescope Control.
+If your Celestron mount has a SkyPortal WiFi module, Astro Hopper can slew it to the object you select and track it. Turn it on in Settings › Telescope Control.
 
 1. **Choose the mount type**: Alt-Azimuth (NexStar SE, SLT, Evolution, CPC and similar) or Equatorial (AVX, CGEM, CGX, or a fork on a wedge).
 2. **Connect.** In Direct mode, set the module's switch to Direct Connect and join its CELESTRON WiFi network in the iPhone's Settings. In WiFi Network mode, the module is on your home network: enter its address or tap **Find on Network**. Then tap **Connect**. The status under the alignment status shows the telescope's state.
@@ -70,9 +70,9 @@ A square marked "Scope" on the map shows where the telescope points.
 
 **Altitude limits.** Settings › Altitude Limits sets the highest and lowest altitude you can observe, with or without telescope control: for example, a tube that hits its mount near the zenith, or trees along the horizon. Dashed circles on the map show the limits. Objects outside them can't be selected as targets or alignment stars; tapping one selects nothing, and search shows them greyed out. A connected telescope never points outside the limits: goto refuses such objects and any slew whose path would cross the maximum, tracking stops if the object leaves the limits, and the slew pad stops the telescope before the maximum. You can always move back down. Before the mount is aligned, the slew pad uses the phone's altitude, so keep the phone on the tube.
 
-**Equatorial mounts and the meridian.** AstroHopper never flips an equatorial mount from one side of the pier to the other. It refuses a GoTo to an object across the meridian, and stops tracking when the object gets more than 5° past it. Slew there with the hand controller instead, which performs the flip; AstroHopper keeps working afterwards.
+**Equatorial mounts and the meridian.** Astro Hopper never flips an equatorial mount from one side of the pier to the other. It refuses a GoTo to an object across the meridian, and stops tracking when the object gets more than 5° past it. Slew there with the hand controller instead, which performs the flip; Astro Hopper keeps working afterwards.
 
-AstroHopper only talks to the WiFi module; nothing is sent to the internet. Keep the app open while the telescope moves: when you leave AstroHopper or lock the phone, it stops the telescope, since its safety checks can't run in the background.
+Astro Hopper only talks to the WiFi module; nothing is sent to the internet. Keep the app open while the telescope moves: when you leave Astro Hopper or lock the phone, it stops the telescope, since its safety checks can't run in the background.
 
 ## Troubleshooting
 
@@ -91,7 +91,7 @@ AstroHopper only talks to the WiFi module; nothing is sent to the internet. Keep
 1. Choose an alignment star that is closer in azimuth to the target; altitude tracking is much more accurate.
 2. Correct the altitude first, then search for the object along the azimuth.
 
-**Running without sensors.** When the device has no gyroscope (for example in the iOS Simulator), AstroHopper runs as a demo: drag the map to move a virtual telescope.
+**Running without sensors.** When the device has no gyroscope (for example in the iOS Simulator), Astro Hopper runs as a demo: drag the map to move a virtual telescope.
 
 ## Controls
 
