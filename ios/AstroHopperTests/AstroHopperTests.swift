@@ -303,8 +303,20 @@ struct CancelAlignTests {
 
 @MainActor
 struct ConfirmAlignTests {
+    /// These tests pick Sirius and Vega at the current time, so turn the altitude
+    /// limits off: otherwise a star below the horizon can't be chosen, and the
+    /// result would depend on the time of day. Call the returned closure to restore them.
+    func withoutLimits(_ model: AppModel) -> () -> Void {
+        let saved = (model.minAltitude, model.maxAltitude)
+        model.minAltitude = nil
+        model.maxAltitude = nil
+        return { (model.minAltitude, model.maxAltitude) = saved }
+    }
+
     @Test func choosingAStarWaitsForConfirmation() throws {
         let model = AppModel()
+        let restore = withoutLimits(model)
+        defer { restore() }
         model.alignStarsRequired = 1
         let sirius = try #require(model.catalog.find("Sirius"))
         let vega = try #require(model.catalog.find("Vega"))
@@ -318,6 +330,8 @@ struct ConfirmAlignTests {
 
     @Test func confirmUsesTheAttitudeFromBeforeTheTouch() async throws {
         let model = AppModel()
+        let restore = withoutLimits(model)
+        defer { restore() }
         model.alignStarsRequired = 1
         let sirius = try #require(model.catalog.find("Sirius"))
         model.align()
@@ -335,6 +349,8 @@ struct ConfirmAlignTests {
 
     @Test func cancellingTheChosenNextStarKeepsWaiting() throws {
         let model = AppModel()
+        let restore = withoutLimits(model)
+        defer { restore() }
         model.alignStarsRequired = 2
         defer { model.alignStarsRequired = 1 }
         let sirius = try #require(model.catalog.find("Sirius"))
