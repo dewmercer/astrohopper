@@ -75,6 +75,7 @@ struct ContentView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             if model.nightLocked { ScreenBrightness.dim() }
             model.camera.nightTint = model.nightMode
+            if model.cameraView { model.camera.start() }
         }
         .onChange(of: model.nightMode) { _, night in model.camera.nightTint = night }
         .onChange(of: scenePhase) { _, phase in
@@ -849,21 +850,49 @@ private struct CameraControls: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Automatic exposure")
                 .accessibilityValue(camera.autoExposure ? "On" : "Off")
-                Image(systemName: "sun.min")
-                    .foregroundStyle(theme.secondary)
-                Slider(value: $camera.sensitivity, in: 0...1) { editing in
-                    if editing { camera.autoExposure = false }
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Exposure Time", selection: manual(\.exposureTime, choices: camera.exposureTimeChoices)) {
+                        ForEach(camera.exposureTimeChoices, id: \.self) {
+                            Text(CameraController.formatExposure($0)).tag($0)
+                        }
+                    }
+                } label: {
+                    Text(CameraController.formatExposure(camera.effectiveExposure.duration))
+                        .font(.footnote.weight(.semibold).monospacedDigit())
                 }
-                .accessibilityLabel("Camera sensitivity")
                 .opacity(camera.autoExposure ? 0.5 : 1)
-                Image(systemName: "sun.max.fill")
-                    .foregroundStyle(theme.secondary)
+                .accessibilityLabel("Exposure time")
+                .accessibilityValue(CameraController.formatExposure(camera.effectiveExposure.duration))
+                Menu {
+                    Picker("ISO", selection: manual(\.iso, choices: camera.isoChoices)) {
+                        ForEach(camera.isoChoices, id: \.self) {
+                            Text(CameraController.formatISO($0)).tag($0)
+                        }
+                    }
+                } label: {
+                    Text(CameraController.formatISO(camera.effectiveExposure.iso))
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                }
+                .opacity(camera.autoExposure ? 0.5 : 1)
+                .accessibilityLabel("ISO")
+                .accessibilityValue("\(Int(camera.effectiveExposure.iso.rounded()))")
             }
         }
         .foregroundStyle(theme.accent)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .floatingBackground(theme, in: Capsule())
+    }
+
+    /// Choosing a manual setting turns Auto off.
+    private func manual(_ key: ReferenceWritableKeyPath<CameraController, Double>,
+                        choices: [Double]) -> Binding<Double> {
+        let camera = model.camera
+        return Binding(get: { CameraController.nearest(camera[keyPath: key], in: choices) }, set: {
+            camera[keyPath: key] = $0
+            camera.autoExposure = false
+        })
     }
 }
 

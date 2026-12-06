@@ -32,6 +32,47 @@ struct SettingsView: View {
                 .themedRow(theme)
 
                 Section {
+                    Toggle("Camera View", isOn: $model.cameraView)
+                    if model.cameraView {
+                        @Bindable var camera = model.camera
+                        switch camera.status {
+                        case .denied:
+                            Label("Allow camera access for Astro Hopper in the iPhone's Settings.",
+                                  systemImage: "camera.badge.ellipsis")
+                        case .unavailable:
+                            Label("No camera is available.", systemImage: "video.slash")
+                        default:
+                            EmptyView()
+                        }
+                        Toggle("Automatic Exposure", isOn: $camera.autoExposure)
+                        if !camera.autoExposure {
+                            let e = camera.effectiveExposure
+                            ValueStepper(title: "Exposure Time", value: CameraController.formatExposure(e.duration),
+                                         decrement: { camera.exposureTime = CameraController.step(
+                                             e.duration, by: -1, in: camera.exposureTimeChoices) },
+                                         increment: { camera.exposureTime = CameraController.step(
+                                             e.duration, by: 1, in: camera.exposureTimeChoices) })
+                            ValueStepper(title: "ISO", value: "\(Int(e.iso.rounded()))",
+                                         decrement: { camera.iso = CameraController.step(
+                                             e.iso, by: -1, in: camera.isoChoices) },
+                                         increment: { camera.iso = CameraController.step(
+                                             e.iso, by: 1, in: camera.isoChoices) })
+                        }
+                    }
+                } header: {
+                    Text("Camera")
+                } footer: {
+                    Text("""
+                    Camera view shows the back camera's image with the map drawn over it, and crosshairs in the \
+                    center. Mount the phone with the camera looking along the tube. To see faint stars, turn off \
+                    automatic exposure and use a longer exposure and a higher ISO; longer exposures update the \
+                    image more slowly, and higher ISO makes it noisier. The image is only shown on screen, never \
+                    saved or sent anywhere.
+                    """)
+                }
+                .themedRow(theme)
+
+                Section {
                     ValueStepper(title: "Stars", value: "m ≤ \(model.starMag)",
                                  decrement: { model.starMag = max(1, model.starMag - 1) },
                                  increment: { model.starMag = min(6, model.starMag + 1) })

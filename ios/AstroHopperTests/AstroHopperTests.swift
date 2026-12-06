@@ -1366,20 +1366,30 @@ struct CameraViewTests {
         #expect(error < 0.05)
     }
 
-    @Test func sensitivityRunsFromDarkToBrightest() {
-        let range = CameraController.ExposureRange(minISO: 32, maxISO: 3200, minDuration: 1e-5, maxDuration: 1)
-        let dark = CameraController.exposure(for: 0, range: range)
-        #expect(abs(dark.duration - 1.0 / 60) < 1e-9 && dark.iso == 32 && dark.digitalGain == 0)
-        let bright = CameraController.exposure(for: 1, range: range)
-        #expect(bright.duration == CameraController.longestExposure && bright.iso == 3200)
-        #expect(abs(bright.digitalGain - CameraController.digitalStops) < 1e-9)
-        var last = 0.0
-        for s in stride(from: 0.0, through: 1, by: 0.05) {
-            let e = CameraController.exposure(for: s, range: range)
-            let total = e.duration * e.iso * pow(2, e.digitalGain)
-            #expect(total >= last * 0.999)
-            last = total
-        }
+    @Test func exposureChoicesFollowTheCamera() {
+        // within the camera's range, plus its own limits
+        let times = CameraController.choices(CameraController.exposureTimes, low: 1.0 / 60, high: 1.0 / 3)
+        #expect(times.first == 1.0 / 60 && times.last == 1.0 / 3)
+        #expect(times.contains(1.0 / 4) && !times.contains(1.0 / 2))
+        let isos = CameraController.choices(CameraController.isoValues, low: 32, high: 2000)
+        #expect(isos == [32, 50, 100, 200, 400, 800, 1600, 2000])
+        // a limit next to an offered value isn't offered twice
+        #expect(CameraController.choices(CameraController.isoValues, low: 25, high: 3150).last == 3150)
+        #expect(CameraController.choices(CameraController.isoValues, low: 25, high: 3200).count == 8)
+
+        #expect(CameraController.step(400, by: 1, in: isos) == 800)
+        #expect(CameraController.step(400, by: -1, in: isos) == 200)
+        #expect(CameraController.step(2000, by: 1, in: isos) == 2000)
+        #expect(CameraController.step(32, by: -1, in: isos) == 32)
+        #expect(CameraController.nearest(1500, in: isos) == 1600)
+
+        let range = CameraController.ExposureRange(minISO: 32, maxISO: 2000, minDuration: 1e-5, maxDuration: 1.0 / 3)
+        let e = CameraController.ManualExposure(duration: 1, iso: 6400).clamped(to: range)
+        #expect(e.duration == 1.0 / 3 && e.iso == 2000)
+
+        #expect(CameraController.formatExposure(0.25) == "1/4 s")
+        #expect(CameraController.formatExposure(1) == "1 s")
+        #expect(CameraController.formatISO(1600) == "ISO 1600")
     }
 }
 
@@ -1387,7 +1397,9 @@ struct CameraViewTests {
 struct CameraAlignmentTests {
     @Test func alignmentRemembersWhichAxisItUsed() throws {
         let model = AppModel(log: ObservingLog(url: nil))
-        defer { model.cameraView = false }
+        let savedCamera = model.cameraView
+        defer { model.cameraView = savedCamera }
+        model.cameraView = false
         let sirius = try #require(model.catalog.find("Sirius"))
         let savedAngle = model.phoneAngle
         defer { model.phoneAngle = savedAngle }

@@ -26,20 +26,29 @@ final class CameraController {
             pipeline.setZoom(zoom)
         }
     }
-    /// The camera sets its own exposure; otherwise `sensitivity` does.
+    /// The camera sets its own exposure; otherwise `exposureTime` and `iso` do.
     var autoExposure: Bool {
         didSet {
             UserDefaults.standard.set(autoExposure, forKey: "camera_auto")
             applyExposure()
         }
     }
-    /// 0 to 1: longer exposures and higher ISO, then digital gain at the top.
-    var sensitivity: Double {
+    /// Manual exposure time, seconds. The camera uses the nearest it supports.
+    var exposureTime: Double {
         didSet {
-            UserDefaults.standard.set(sensitivity, forKey: "camera_sensitivity")
+            UserDefaults.standard.set(exposureTime, forKey: "camera_exposure")
             applyExposure()
         }
     }
+    /// Manual ISO. The camera uses the nearest it supports.
+    var iso: Double {
+        didSet {
+            UserDefaults.standard.set(iso, forKey: "camera_iso")
+            applyExposure()
+        }
+    }
+    /// What the camera supports, once it has started.
+    private(set) var exposureRange: ExposureRange?
     /// Shows the image in red only, for night mode.
     var nightTint = false { didSet { pipeline.setNight(nightTint) } }
 
@@ -50,7 +59,8 @@ final class CameraController {
     init() {
         let d = UserDefaults.standard
         autoExposure = d.object(forKey: "camera_auto") as? Bool ?? true
-        sensitivity = d.object(forKey: "camera_sensitivity") as? Double ?? 0.7
+        exposureTime = d.object(forKey: "camera_exposure") as? Double ?? 0.25
+        iso = d.object(forKey: "camera_iso") as? Double ?? 1600
         layer.contentsGravity = .resizeAspectFill
         layer.masksToBounds = true
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
@@ -92,9 +102,9 @@ final class CameraController {
 
     private func run() {
         status = .starting
-        let exposure = (autoExposure, sensitivity)
+        let manual = autoExposure ? nil : ManualExposure(duration: exposureTime, iso: iso)
         let night = nightTint, zoom = zoom
-        pipeline.start(auto: exposure.0, sensitivity: exposure.1, night: night, zoom: zoom) { [weak self] info in
+        pipeline.start(manual: manual, night: night, zoom: zoom) { [weak self] info in
             Task { @MainActor in
                 guard let self, self.status == .starting else { return }
                 guard let info else {
@@ -104,43 +114,90 @@ final class CameraController {
                 self.fieldOfView = info.fieldOfView
                 self.aspect = info.aspect
                 self.maxZoom = info.maxZoom
+                self.exposureRange = info.exposureRange
                 self.status = .running
             }
         }
     }
 
     private func applyExposure() {
-        pipeline.setExposure(auto: autoExposure, sensitivity: sensitivity)
+        pipeline.setExposure(autoExposure ? nil : ManualExposure(duration: exposureTime, iso: iso))
     }
 
     // MARK: Exposure
 
-    struct ExposureRange: Sendable {
+    struct ExposureRange: Sendable, Equatable {
         var minISO, maxISO: Double
         /// Seconds.
         var minDuration, maxDuration: Double
     }
 
-    /// The longest exposure used, so the image still updates twice a second.
-    nonisolated static let longestExposure = 0.5
-    /// Digital gain available above the camera's own maximum, in stops.
-    nonisolated static let digitalStops = 2.0
+    struct ManualExposure: Sendable, Equatable {
+        /// Seconds.
+        var duration, iso: Double
 
-    /// Exposure time (seconds), ISO and extra digital gain (stops) for a
-    /// sensitivity from 0 to 1. Sensitivity rises evenly in stops: first
-    /// longer exposures, then higher ISO, then digital gain.
-    nonisolated static func exposure(for sensitivity: Double, range r: ExposureRange)
-        -> (duration: Double, iso: Double, digitalGain: Double) {
-        let longest = min(r.maxDuration, longestExposure)
-        let shortest = max(r.minDuration, 1.0 / 60)
-        let low = log2(r.minISO * shortest), high = log2(r.maxISO * longest)
-        let stops = low + min(max(sensitivity, 0), 1) * (high + digitalStops - low)
-        let camera = min(stops, high)
-        let product = pow(2, camera)
-        let duration = min(max(product / r.minISO, shortest), longest)
-        let iso = min(max(product / duration, r.minISO), r.maxISO)
-        return (duration, iso, stops - camera)
+        /// The nearest exposure the camera supports.
+        func clamped(to r: ExposureRange) -> ManualExposure {
+            ManualExposure(duration: min(max(duration, r.minDuration), r.maxDuration),
+                           iso: min(max(iso, r.minISO), r.maxISO))
+        }
     }
+
+    /// Exposure times offered, seconds. Longer exposures update the image
+    /// more slowly.
+    nonisolated static let exposureTimes: [Double] = [1.0 / 60, 1.0 / 30, 1.0 / 15, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1]
+    /// ISO values offered.
+    nonisolated static let isoValues: [Double] = [25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800]
+
+    /// The values from `all` that lie within `low...high`, plus the limits
+    /// themselves when they aren't already offered, so the camera's own
+    /// extremes can be chosen.
+    nonisolated static func choices(_ all: [Double], low: Double, high: Double) -> [Double] {
+        let close = { (a: Double, b: Double) in abs(a - b) <= 0.02 * max(a, b) }
+        var result = all.filter { $0 >= low && $0 <= high }
+        if let first = result.first, !close(first, low) { result.insert(low, at: 0) }
+        if let last = result.last, !close(last, high) { result.append(high) }
+        return result.isEmpty ? [low] : result
+    }
+
+    /// The manual exposure the camera actually uses, within its range.
+    var effectiveExposure: ManualExposure {
+        let m = ManualExposure(duration: exposureTime, iso: iso)
+        return exposureRange.map(m.clamped) ?? m
+    }
+
+    /// The choice closest to `value`, in stops.
+    nonisolated static func nearest(_ value: Double, in choices: [Double]) -> Double {
+        choices.min { abs(log2($0 / value)) < abs(log2($1 / value)) } ?? value
+    }
+
+    /// Exposure times to choose from: all of them until the camera reports
+    /// its range.
+    var exposureTimeChoices: [Double] {
+        guard let r = exposureRange else { return Self.exposureTimes }
+        return Self.choices(Self.exposureTimes, low: max(r.minDuration, Self.exposureTimes[0]), high: r.maxDuration)
+    }
+
+    var isoChoices: [Double] {
+        guard let r = exposureRange else { return Self.isoValues }
+        return Self.choices(Self.isoValues, low: r.minISO, high: r.maxISO)
+    }
+
+    /// The next choice above (`step` 1) or below (−1) `value`, or `value`
+    /// clamped into the choices when there is none.
+    nonisolated static func step(_ value: Double, by step: Int, in choices: [Double]) -> Double {
+        guard let first = choices.first, let last = choices.last else { return value }
+        if step > 0 { return choices.first { $0 > value * 1.001 } ?? last }
+        return choices.last { $0 < value * 0.999 } ?? first
+    }
+
+    /// "1/4 s", "1 s".
+    nonisolated static func formatExposure(_ seconds: Double) -> String {
+        if seconds >= 0.95 { return "\(seconds.formatted(.number.precision(.fractionLength(0...1)))) s" }
+        return "1/\(Int((1 / seconds).rounded())) s"
+    }
+
+    nonisolated static func formatISO(_ iso: Double) -> String { "ISO \(Int(iso.rounded()))" }
 }
 
 /// A frame ready to draw. CGImage is immutable, so it is safe to hand over.
@@ -149,10 +206,11 @@ struct CameraFrame: @unchecked Sendable {
 }
 
 /// Runs the capture session on its own queue and turns frames into images,
-/// applying the night tint and digital gain.
+/// applying the night tint.
 private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     struct Info: Sendable {
         var fieldOfView, aspect, maxZoom: Double
+        var exposureRange: CameraController.ExposureRange
     }
 
     /// Set once, before the first `start`.
@@ -165,10 +223,9 @@ private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBuff
     private var configured = false
     private let context = CIContext()
     private var night = false
-    private var digitalGain = 0.0
     private var aspect = 9.0 / 16
 
-    func start(auto: Bool, sensitivity: Double, night: Bool, zoom: Double,
+    func start(manual: CameraController.ManualExposure?, night: Bool, zoom: Double,
                completion: @escaping @Sendable (Info?) -> Void) {
         queue.async { [self] in
             self.night = night
@@ -177,11 +234,12 @@ private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBuff
                 completion(nil)
                 return
             }
-            applyExposure(auto: auto, sensitivity: sensitivity)
+            applyExposure(manual)
             applyZoom(zoom)
             session.startRunning()
             let maxZoom = min(Double(device.maxAvailableVideoZoomFactor), 10)
-            completion(Info(fieldOfView: Double(device.activeFormat.videoFieldOfView), aspect: aspect, maxZoom: maxZoom))
+            completion(Info(fieldOfView: Double(device.activeFormat.videoFieldOfView), aspect: aspect, maxZoom: maxZoom,
+                            exposureRange: Self.range(of: device.activeFormat)))
         }
     }
 
@@ -193,8 +251,14 @@ private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBuff
 
     func setZoom(_ zoom: Double) { queue.async { [self] in applyZoom(zoom) } }
 
-    func setExposure(auto: Bool, sensitivity: Double) {
-        queue.async { [self] in applyExposure(auto: auto, sensitivity: sensitivity) }
+    func setExposure(_ manual: CameraController.ManualExposure?) {
+        queue.async { [self] in applyExposure(manual) }
+    }
+
+    private static func range(of format: AVCaptureDevice.Format) -> CameraController.ExposureRange {
+        CameraController.ExposureRange(
+            minISO: Double(format.minISO), maxISO: Double(format.maxISO),
+            minDuration: format.minExposureDuration.seconds, maxDuration: format.maxExposureDuration.seconds)
     }
 
     func setNight(_ on: Bool) { queue.async { [self] in night = on } }
@@ -241,21 +305,16 @@ private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBuff
         device.unlockForConfiguration()
     }
 
-    private func applyExposure(auto: Bool, sensitivity: Double) {
+    private func applyExposure(_ manual: CameraController.ManualExposure?) {
         guard let device, (try? device.lockForConfiguration()) != nil else { return }
         defer { device.unlockForConfiguration() }
         let format = device.activeFormat
-        if auto || !device.isExposureModeSupported(.custom) {
-            digitalGain = 0
+        guard let manual, device.isExposureModeSupported(.custom) else {
             device.activeVideoMaxFrameDuration = .invalid  // back to the format's default
             if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             return
         }
-        let range = CameraController.ExposureRange(
-            minISO: Double(format.minISO), maxISO: Double(format.maxISO),
-            minDuration: format.minExposureDuration.seconds, maxDuration: format.maxExposureDuration.seconds)
-        let e = CameraController.exposure(for: sensitivity, range: range)
-        digitalGain = e.digitalGain
+        let e = manual.clamped(to: Self.range(of: format))
         let duration = CMTime(seconds: e.duration, preferredTimescale: 1_000_000)
         // let frames last as long as the exposure
         if let rates = format.videoSupportedFrameRateRanges.first {
@@ -271,9 +330,6 @@ private final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBuff
         // late frames are dropped by the output, so the queue never backs up
         guard let onFrame, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         var image = CIImage(cvPixelBuffer: buffer)
-        if digitalGain > 0 {
-            image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: digitalGain])
-        }
         if night {
             // brightness into the red channel only
             image = image.applyingFilter("CIColorMatrix", parameters: [
