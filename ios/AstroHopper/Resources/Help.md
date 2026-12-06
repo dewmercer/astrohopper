@@ -41,11 +41,11 @@ Astro Hopper corrects for atmospheric refraction, which makes objects near the h
 
 ### Camera View
 
-Tap the camera button on the right of the map to see the camera image with the map drawn over it. Crosshairs mark the center. In camera view, the direction the **camera** looks (out of the back of the phone) is where the telescope points, so mount the phone with the camera looking along the tube, like a finder. The phone angle setting doesn't apply in camera view. The overlay uses the camera's own field of view, so stars on the map sit on the real stars. Map stars are drawn as rings, so the real star shows inside.
+Tap the camera button on the right of the map, or turn on **Camera View** in Settings › Camera, to see the camera image with the map drawn over it. The setting is remembered, so the camera comes back on the next time you open the app. Crosshairs mark the center. In camera view, the direction the **camera** looks (out of the back of the phone) is where the telescope points, so mount the phone with the camera looking along the tube, like a finder. The phone angle setting doesn't apply in camera view. The overlay uses the camera's own field of view, so stars on the map sit on the real stars. Map stars are drawn as rings, so the real star shows inside.
 
 To align, center a star in the crosshairs, tap it on the map, then tap **Aligned**. An alignment made with the camera off still roughly fits with it on (and the other way round), but the card suggests aligning again.
 
-The zoom buttons and pinching zoom the camera. Below the map, **Auto** lets the camera set its own exposure; to see faint stars, drag the slider toward the bright sun instead. It lengthens the exposure (up to half a second, so the image updates more slowly), then raises the ISO, then brightens the image digitally. Focus is fixed at infinity. In night mode, the image is shown in red only. The camera image is only shown on screen; it is never saved or sent anywhere.
+The zoom buttons and pinching zoom the camera. Below the map, **Auto** lets the camera set its own exposure. To see faint stars, set the exposure time and ISO yourself, from the two values next to **Auto** or in Settings › Camera (choosing either turns Auto off). A longer exposure collects more light but updates the image more slowly; a higher ISO brightens the image but makes it noisier. The choices are limited to what your phone's camera supports. Focus is fixed at infinity. In night mode, the image is shown in red only. The camera image is only shown on screen; it is never saved or sent anywhere.
 
 ### Finder and Eyepiece Circles
 

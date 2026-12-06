@@ -151,9 +151,10 @@ final class AppModel {
 
     /// The camera image is shown behind the map, and the camera's axis
     /// (out of the back of the phone) is where the telescope points.
-    var cameraView = false {
+    var cameraView: Bool {
         didSet {
             guard cameraView != oldValue else { return }
+            defaults.set(cameraView, forKey: "camera_view")
             // an alignment in progress used the other axis
             if waitingForAlign {
                 if alignSamples.isEmpty { cancelAlign() } else { finishAlign() }
@@ -235,6 +236,7 @@ final class AppModel {
         wikiMode = WikiMode(rawValue: d.string(forKey: "opt_wiki_info_opt") ?? "") ?? .dayOnly
         alignStarsRequired = min(3, max(1, d.object(forKey: "align_stars") as? Int ?? 1))
         phoneAngle = min(max(d.object(forKey: "phone_angle") as? Double ?? 0, 0), 90)
+        cameraView = d.bool(forKey: "camera_view")
         // limits set on the telescope screen before they became general settings
         let oldMax = d.object(forKey: "scope_max_alt") as? Double
         minAltitude = d.object(forKey: "alt_min") as? Double ?? d.object(forKey: "scope_min_alt") as? Double
